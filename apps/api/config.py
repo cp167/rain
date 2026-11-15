@@ -1,0 +1,66 @@
+"""Application configuration.
+
+Every secret and environment-specific value Rain needs is declared here as a
+field on `Settings`. pydantic-settings reads them from apps/api/.env (or from
+real environment variables in production) and validates them at startup, so a
+missing or malformed value fails immediately and loudly instead of blowing up
+later in a request.
+"""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Resolve .env relative to this file, not the current working directory, so the
+# server behaves the same however it is launched.
+ENV_FILE = Path(__file__).parent / ".env"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE,
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # --- Gemini -------------------------------------------------------------
+    google_api_key: str
+
+    # --- Database -----------------------------------------------------------
+    # Neon Postgres. Must use the postgresql+asyncpg:// scheme so SQLAlchemy
+    # picks the async driver.
+    database_url: str
+
+    # --- Google OAuth -------------------------------------------------------
+    google_client_id: str
+    google_client_secret: str
+
+    # --- Crypto -------------------------------------------------------------
+    # Fernet key used to encrypt Google OAuth tokens before they are stored.
+    token_encryption_key: str
+    # Used to sign session cookies.
+    session_secret: str
+
+    # --- URLs ---------------------------------------------------------------
+    frontend_url: str = "http://localhost:3000"
+    backend_url: str = "http://localhost:8000"
+
+    @property
+    def google_redirect_uri(self) -> str:
+        """Must match the redirect URI registered in Google Cloud exactly."""
+        return f"{self.backend_url}/auth/google/callback"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return the settings singleton.
+
+    lru_cache means the .env file is parsed once per process rather than on
+    every import or request.
+    """
+    return Settings()
+
+
+settings = get_settings()

@@ -1,7 +1,7 @@
 [project]
 name = "api"
 version = "0.1.0"
-description = "Add your description here"
+description = "Rain — voice AI assistant backend"
 readme = "README.md"
 authors = [
     { name = "Chaarvi Pruthi", email = "chaarvipruthi@gmail.com" }
@@ -21,9 +21,7 @@ dependencies = [
     "uvicorn[standard]>=0.54.0",
 ]
 
-[project.scripts]
-api = "api:main"
-
-[build-system]
-requires = ["uv_build>=0.13.8,<0.14.0"]
-build-backend = "uv_build"
+[tool.uv]
+# This is an application, not an installable library, so uv should manage the
+# environment without trying to build and install the project itself.
+package = false
