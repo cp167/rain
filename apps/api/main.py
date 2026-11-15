@@ -1,13 +1,18 @@
 """Rain API — application entrypoint.
 
-Day 1 scope: prove the server runs and the configuration loads.
-Routes, WebSocket and OAuth are added in later steps.
+Day 1 scope: prove the server runs, the configuration loads, and the
+WebSocket event protocol works end to end.
 """
+
+import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+import ws
 from config import settings
+
+logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(title="Rain API", version="0.1.0")
 
@@ -21,6 +26,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(ws.router)
 
 
 @app.get("/health")
