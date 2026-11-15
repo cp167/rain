@@ -1,4 +1,91 @@
 # Decisions
 
+Every meaningful technical choice in Rain, why it was made, and what it was
+chosen over. Newest entries at the bottom of each section.
+
+## Project setup
+
 | Date | Decision | Why | Alternative considered |
 |---|---|---|---|
+| 2026-11-16 | Monorepo: `apps/web` and `apps/api` in one Git repo | A change touching frontend and backend is one commit; one history to follow | Separate repos, which need versions kept in sync by hand |
+| 2026-11-16 | Next.js (App Router) + TypeScript + Tailwind for the frontend | Industry-standard React framework; types catch errors while typing; Tailwind makes iterating on the HUD fast | Plain React (Vite), which needs routing and build config added by hand |
+| 2026-11-16 | FastAPI + Python 3.12 for the backend | Async by default, native WebSockets, auto-generated `/docs`; Python has the best AI SDK support | Node/Express, which would mean one language but weaker AI tooling |
+| 2026-11-16 | Pin Python 3.12 rather than the system 3.13 | Some libraries lag the newest Python release; nothing in 3.13 is needed | Python 3.13 |
+| 2026-11-16 | pnpm for JavaScript, uv for Python | Both faster than the defaults; both use lockfiles for reproducible installs | npm and pip/venv |
+| 2026-11-16 | uv project as an application (`package = false`), flat layout | Rain is an app, not a library to publish; `main.py` at the folder root is simpler to run | uv's default `src/` package layout, which needs a build step |
+| 2026-11-16 | Secrets in `.env`, loaded and validated by pydantic-settings | Code can be public while secrets stay local; a missing value stops startup with a clear error instead of crashing mid-request | Reading `os.environ` directly wherever a value is needed |
+| 2026-11-16 | `.env.example` committed alongside a gitignored `.env` | Anyone cloning the repo sees which variables are needed without any secrets leaking | No template, leaving setup undocumented |
+| 2026-11-16 | `CLAUDE.md` rules: one small piece at a time, explain every change, no agent frameworks | Every line must be understood and explainable in an interview | Generating large chunks at once |
+
+## Accounts and services
+
+| Date | Decision | Why | Alternative considered |
+|---|---|---|---|
+| 2026-11-16 | Gemini via Google AI Studio API key | Free tier covers a week of building; Google stack fits the Google integrations | Anthropic or OpenAI APIs, which are pay-as-you-go from the first request |
+| 2026-11-16 | Neon for Postgres, Singapore region | Free managed Postgres in seconds; Singapore is the lowest-latency region from India (~60–80 ms vs 250 ms+ for US) | Google Cloud SQL, which bills hourly once the trial credit ends; a local Postgres install, which stops when the laptop is shut |
+| 2026-11-16 | pgvector extension enabled from day one | Memory search on Day 4 stores embeddings in the same database as everything else | A separate vector database such as Pinecone |
+| 2026-11-16 | Dedicated Google Cloud project `rain`, used only for OAuth | Keeps permissions, APIs and consent screen isolated; deleting the project removes everything cleanly | Reusing "My First Project" or the AI Studio key's project |
+| 2026-11-16 | OAuth consent screen kept in Testing mode | No Google review needed for a demo; limited to listed test users | Publishing, which requires verification for sensitive scopes |
+| 2026-11-16 | GitHub authentication via a Personal Access Token | GitHub no longer accepts passwords for Git; `winget` couldn't install the GitHub CLI | GitHub CLI (`gh auth login`) |
+
+## Backend architecture
+
+| Date | Decision | Why | Alternative considered |
+|---|---|---|---|
+| 2026-11-16 | One WebSocket carrying typed events (`state`, `token`, `tool_start`, `tool_result`, `memory_hit`, `metrics`, `error`, `done`) | The server pushes many updates per turn; the HUD renders only real events, so the visuals reflect what actually happened | Plain HTTP requests, or Server-Sent Events (one-way only, so interrupts would need a separate channel) |
+| 2026-11-16 | Event shapes defined as pydantic models with a `type` discriminator | The backend cannot emit an event the frontend doesn't expect; malformed client messages are rejected safely | Loose dictionaries, where a typo silently breaks the UI |
+| 2026-11-16 | Each assistant turn runs as an `asyncio.Task` | The socket keeps listening during a reply, which is what makes interrupting possible | Generating the reply inline, leaving the server deaf until it finishes |
+| 2026-11-16 | Placeholder echo before connecting a model | Proves the transport and protocol work on their own, so later failures are clearly the model's | Wiring the model in straight away and debugging both at once |
+| 2026-11-16 | All Gemini code isolated in `llm.py` behind `stream_reply()` | Swapping model or provider means editing one file | Calling the SDK directly from the WebSocket handler |
+| 2026-11-16 | Hand-written agent loop, no LangChain | Small enough to understand fully and explain line by line | LangChain or another agent framework, which hides the important logic |
+| 2026-11-16 | System prompt written for voice: short replies, no markdown, spoken formats | Text-to-speech on Day 3 would read out asterisks and bullet points | A generic assistant prompt, fixed later |
+| 2026-11-16 | Conversation history kept per connection, trimmed to the last 20 turns | The model is stateless, so it needs context each request; the cap bounds cost and latency | Unbounded history, or no history at all |
+| 2026-11-16 | On interrupt, the partial reply is saved to history | The model knows what it already said when the conversation continues | Discarding partial replies, which confuses the next turn |
+| 2026-11-16 | Model name configurable in `.env` (`GEMINI_MODEL`), checked with `list_models.py` | Model names change; display names like "Gemini 3.8 Flash" are rejected by the API, so the exact ID is needed | Hardcoding a model name in the source |
+
+## Model reliability and speed
+
+| Date | Decision | Why | Alternative considered |
+|---|---|---|---|
+| 2026-11-16 | Fallback model on 429, 500 or 503 errors | The primary model returned 503 "high demand" errors; one busy model shouldn't take the assistant down | Showing an error and asking the user to retry |
+| 2026-11-16 | Fallback only before any text has been sent | Switching models mid-sentence would produce a garbled reply | Retrying at any point in the stream |
+| 2026-11-16 | SDK automatic retries disabled (`attempts=1`) | The SDK's backoff retries added seconds of silence before the fallback could run | Leaving the SDK's default retries on |
+| 2026-11-16 | First-token timeout of 5 s (initially 12 s) | 12 s made every slow turn take 13.6 s; for voice it's better to move to the other model quickly | No timeout, or keeping 12 s |
+| 2026-11-16 | Primary model Gemini 3.5 Flash-Lite, Gemini 3.8 Flash as fallback | Measured: 3.8 Flash timed out under load (13.6 s to first token) while Flash-Lite answered in ~1.6 s; responsiveness matters more than peak quality for voice | 3.8 Flash as primary |
+
+## Database
+
+| Date | Decision | Why | Alternative considered |
+|---|---|---|---|
+| 2026-11-16 | Async SQLAlchemy with the asyncpg driver | A slow query doesn't block the event loop and every other open connection | Synchronous SQLAlchemy with psycopg |
+| 2026-11-16 | Strip `sslmode` and `channel_binding` from Neon's URL; pass an SSL context instead | Those are psycopg-style options that asyncpg rejects with a confusing error | Editing the connection string by hand |
+| 2026-11-16 | `pool_pre_ping=True` on the engine | Neon closes idle connections; this checks a connection is alive before using it | Handling stale-connection errors in every query |
+| 2026-11-16 | `create_all` at startup for now; Alembic migrations from Day 4 | The schema changes daily this week; migrations pay off once it settles | Writing Alembic migrations from the first table |
+| 2026-11-16 | Users identified by Google's `sub`, not email | `sub` is permanent; email addresses can change | Email as the primary lookup key |
+| 2026-11-16 | Granted OAuth scopes stored per user | A user can decline a permission; checking first gives a clear message instead of a 403 from Google | Assuming every requested scope was granted |
+| 2026-11-16 | Relationships loaded explicitly with `selectinload` | Async SQLAlchemy can't lazy-load on attribute access (raises `MissingGreenlet`); explicit loading also avoids hidden N+1 queries | Lazy loading, which works only in synchronous code |
+
+## Authentication and security
+
+| Date | Decision | Why | Alternative considered |
+|---|---|---|---|
+| 2026-11-16 | Google OAuth authorization-code flow, handled by the backend via Authlib | The backend calls Google's APIs, so it must hold the tokens; Authlib handles the subtle parts correctly | Handling OAuth in the browser, or writing the flow from scratch |
+| 2026-11-16 | Day 1 requests only `openid email profile`; other scopes added when their tools exist | A consent screen asking for Gmail and Drive on day one is alarming and unnecessary | Requesting every scope up front |
+| 2026-11-16 | `access_type=offline` and `prompt=consent` | Needed for a refresh token, which lets Rain act while the user is away (Day 6 automations) | Access tokens only, which expire after an hour |
+| 2026-11-16 | Keep the existing refresh token when a sign-in doesn't return one | Google issues a refresh token only on first consent; overwriting it with nothing would break automations | Always overwriting the stored token |
+| 2026-11-16 | OAuth tokens encrypted with Fernet before storage; key kept in `.env` | A leaked database alone can't be used to read anyone's Gmail | Storing tokens as plain text |
+| 2026-11-16 | Signed session cookies (`SessionMiddleware`) with `same_site="lax"` | Carries the OAuth `state` value that blocks CSRF; `lax` lets the cookie survive the redirect back from Google, which `strict` would not | Storing sessions server-side, or `same_site="strict"` |
+| 2026-11-16 | CORS limited to `FRONTEND_URL`, with credentials allowed | The browser only shares responses with origins the server names; credentials are needed for the session cookie | Allowing all origins (`*`), which can't be combined with credentials |
+| 2026-11-16 | `current_user` as a reusable FastAPI dependency | Any route becomes authenticated with one parameter; the check lives in one place | Repeating session checks in each route |
+
+## Frontend
+
+| Date | Decision | Why | Alternative considered |
+|---|---|---|---|
+| 2026-11-16 | Event types mirrored in TypeScript (`lib/events.ts`) as a discriminated union | TypeScript checks each event's fields at compile time | Untyped JSON in the UI |
+| 2026-11-16 | `credentials: "include"` on every backend `fetch` | Frontend and backend are different origins, so cookies aren't sent unless asked for | Token-based auth headers |
+| 2026-11-16 | All WebSocket logic in one hook, `useRain()` | The Day 5 HUD can reuse the same connection and state without rewriting it | Socket handling spread across components |
+| 2026-11-16 | Automatic reconnect after 1.5 s | Restarting the backend during development doesn't leave the page broken | Manual page refresh |
+| 2026-11-16 | Minimal Day 1 page, HUD deferred to Day 5 | Proves sign-in and streaming work before investing in visuals | Building the HUD first |
+| 2026-11-16 | Plain `<img>` with `referrerPolicy="no-referrer"` for the profile photo | Google profile images can fail to load when a referrer is sent; `next/image` would need Google's host allow-listed | `next/image` |
+| 2026-11-16 | API URL from `NEXT_PUBLIC_API_URL`, falling back to `http://localhost:8000` | Works locally with no config; the deployed URL gets set on Day 7 | Hardcoding the backend URL |
