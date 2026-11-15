@@ -3,10 +3,8 @@
 One connection per browser tab. The browser sends a ClientEvent; the server
 replies with a stream of ServerEvents until it sends DoneEvent.
 
-Right now the "assistant" is a placeholder that echoes the message back one
-word at a time. That is deliberate: this step proves the transport and the
-event protocol work end to end. The next step swaps the placeholder for a real
-Gemini call without changing anything the frontend sees.
+Conversation history is held in memory per connection for now. It moves to
+Postgres on Day 4, when memory is added.
 """
 
 from __future__ import annotations
@@ -16,8 +14,10 @@ import logging
 import time
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from google.genai import types
 from pydantic import TypeAdapter, ValidationError
 
+import llm
 from events import (
     ClientEvent,
     ClientUserMessage,
@@ -35,38 +35,69 @@ router = APIRouter()
 # Parses raw JSON into whichever ClientEvent subclass matches its "type".
 client_event_adapter: TypeAdapter[ClientEvent] = TypeAdapter(ClientEvent)
 
+# Keep the last N turns so the prompt doesn't grow without bound.
+MAX_HISTORY_TURNS = 20
+
 
 async def send_event(ws: WebSocket, event: ServerEventUnion) -> None:
     """Serialise and send one event. Single choke point for all outbound data."""
     await ws.send_text(event.model_dump_json())
 
 
-async def handle_user_message(ws: WebSocket, message: ClientUserMessage) -> None:
-    """Produce one assistant turn.
-
-    Placeholder implementation: echoes the user's text word by word with a
-    small delay, so the frontend sees a realistic token stream.
-    """
+async def handle_user_message(
+    ws: WebSocket,
+    message: ClientUserMessage,
+    history: list[types.Content],
+) -> None:
+    """Produce one assistant turn and stream it to the browser."""
     started = time.perf_counter()
     ttft_ms: int | None = None
+    spoke = False
+    reply_parts: list[str] = []
+
+    history.append(llm.user_turn(message.text))
 
     await send_event(ws, StateEvent(state="thinking"))
 
-    # Simulate the model's initial latency before the first token arrives.
-    await asyncio.sleep(0.3)
+    try:
+        async for chunk in llm.stream_reply(history):
+            if chunk.text:
+                if ttft_ms is None:
+                    ttft_ms = int((time.perf_counter() - started) * 1000)
+                if not spoke:
+                    await send_event(ws, StateEvent(state="speaking"))
+                    spoke = True
+                reply_parts.append(chunk.text)
+                await send_event(ws, TokenEvent(text=chunk.text))
+            else:
+                await send_event(
+                    ws,
+                    MetricsEvent(
+                        ttft_ms=ttft_ms,
+                        total_ms=int((time.perf_counter() - started) * 1000),
+                        input_tokens=chunk.input_tokens,
+                        output_tokens=chunk.output_tokens,
+                    ),
+                )
 
-    await send_event(ws, StateEvent(state="speaking"))
+    except asyncio.CancelledError:
+        # User interrupted. Keep whatever was said so the model knows what it
+        # had already committed to, then let the cancellation propagate.
+        if reply_parts:
+            history.append(llm.model_turn("".join(reply_parts)))
+        raise
 
-    reply = f"You said: {message.text}"
-    for word in reply.split():
-        if ttft_ms is None:
-            ttft_ms = int((time.perf_counter() - started) * 1000)
-        await send_event(ws, TokenEvent(text=word + " "))
-        await asyncio.sleep(0.05)
+    except Exception:
+        logger.exception("LLM call failed")
+        history.pop()  # don't keep a user turn that got no reply
+        await send_event(ws, ErrorEvent(message="Something went wrong. Try again."))
+        await send_event(ws, StateEvent(state="idle"))
+        await send_event(ws, DoneEvent())
+        return
 
-    total_ms = int((time.perf_counter() - started) * 1000)
+    history.append(llm.model_turn("".join(reply_parts)))
+    del history[:-MAX_HISTORY_TURNS]
 
-    await send_event(ws, MetricsEvent(ttft_ms=ttft_ms, total_ms=total_ms))
     await send_event(ws, StateEvent(state="idle"))
     await send_event(ws, DoneEvent())
 
@@ -75,6 +106,8 @@ async def handle_user_message(ws: WebSocket, message: ClientUserMessage) -> None
 async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     await send_event(ws, StateEvent(state="idle"))
+
+    history: list[types.Content] = []
 
     # Tracks the turn currently being generated, so an interrupt can cancel it.
     current_turn: asyncio.Task[None] | None = None
@@ -103,7 +136,9 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                 if current_turn and not current_turn.done():
                     await send_event(ws, ErrorEvent(message="Turn already in progress"))
                     continue
-                current_turn = asyncio.create_task(handle_user_message(ws, event))
+                current_turn = asyncio.create_task(
+                    handle_user_message(ws, event, history)
+                )
 
     except WebSocketDisconnect:
         logger.info("WebSocket disconnected")

@@ -27,6 +27,9 @@ class Settings(BaseSettings):
 
     # --- Gemini -------------------------------------------------------------
     google_api_key: str
+    # Override in .env once you have confirmed what your key can access:
+    #     uv run python list_models.py
+    gemini_model: str = "gemini-2.5-flash"
 
     # --- Database -----------------------------------------------------------
     # Neon Postgres. Must use the postgresql+asyncpg:// scheme so SQLAlchemy
