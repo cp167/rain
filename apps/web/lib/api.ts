@@ -1,0 +1,37 @@
+// Talking to the Rain backend over plain HTTP: sign-in state and sign-out.
+// The live conversation goes over the WebSocket instead (see useRain.ts).
+
+export const API_URL =
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+// Same host, but the ws:// scheme. https -> wss in production.
+export const WS_URL = API_URL.replace(/^http/, "ws") + "/ws";
+
+export type Me = {
+  id: string;
+  email: string;
+  name: string | null;
+  picture: string | null;
+  scopes: string[];
+};
+
+// `credentials: "include"` makes the browser send the session cookie set by
+// the backend. Without it, cross-origin requests go out anonymous and every
+// call looks signed out.
+export async function fetchMe(): Promise<Me | null> {
+  const res = await fetch(`${API_URL}/auth/me`, { credentials: "include" });
+  if (res.status === 401) return null;
+  if (!res.ok) throw new Error(`/auth/me failed: ${res.status}`);
+  return res.json();
+}
+
+export async function logout(): Promise<void> {
+  await fetch(`${API_URL}/auth/logout`, {
+    method: "POST",
+    credentials: "include",
+  });
+}
+
+// Sign-in is a full-page navigation, not a fetch: the user has to actually
+// see Google's consent screen.
+export const LOGIN_URL = `${API_URL}/auth/google/login`;
