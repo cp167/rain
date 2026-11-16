@@ -102,7 +102,7 @@ async def get_access_token(user_id: str | None, scope: str, force_refresh: bool 
         if not credential.has_scope(scope):
             raise ToolError(
                 f"The user hasn't given Rain access to {label} yet. Ask them to click "
-                "'Connect Calendar & Gmail' at the top of the page."
+                "'Connect Google apps' at the top of the page."
             )
 
         if not force_refresh and not _is_expired(credential.expires_at):
@@ -115,16 +115,15 @@ async def get_access_token(user_id: str | None, scope: str, force_refresh: bool 
         return token
 
 
-async def google_request(
+async def _send(
     ctx: ToolContext,
     method: str,
     url: str,
-    *,
     scope: str,
-    params: dict[str, Any] | None = None,
-    json: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Make one authenticated call to a Google API and return its JSON."""
+    params: dict[str, Any] | None,
+    json: dict[str, Any] | None,
+) -> httpx.Response:
+    """Make one authenticated call to a Google API and check the outcome."""
     label = SCOPE_LABELS.get(scope, "Google")
     token = await get_access_token(ctx.user_id, scope)
 
@@ -155,4 +154,30 @@ async def google_request(
         raise ToolError(f"{label} is rate limiting requests right now. Try again in a minute.")
 
     response.raise_for_status()
+    return response
+
+
+async def google_request(
+    ctx: ToolContext,
+    method: str,
+    url: str,
+    *,
+    scope: str,
+    params: dict[str, Any] | None = None,
+    json: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Call a Google API and return its JSON answer."""
+    response = await _send(ctx, method, url, scope, params, json)
     return response.json()
+
+
+async def google_download(
+    ctx: ToolContext,
+    url: str,
+    *,
+    scope: str,
+    params: dict[str, Any] | None = None,
+) -> str:
+    """Fetch a file's contents from Google as text (not JSON)."""
+    response = await _send(ctx, "GET", url, scope, params, None)
+    return response.text

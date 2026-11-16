@@ -31,6 +31,9 @@ const TOOL_LABEL: Record<string, string> = {
   calendar_create_event: "Add event",
   gmail_search: "Gmail",
   gmail_read: "Read email",
+  drive_search: "Drive",
+  drive_read: "Read file",
+  web_search: "Web search",
 };
 
 export default function Home() {
@@ -105,7 +108,7 @@ export default function Home() {
                 href={CONNECT_URL}
                 className="text-xs rounded-md border border-cyan-500/40 text-cyan-300 px-2.5 py-1 hover:bg-cyan-500/10"
               >
-                Connect Calendar &amp; Gmail
+                Connect Google apps
               </a>
             )}
             {me.picture && (

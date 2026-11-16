@@ -124,3 +124,15 @@ chosen over. Newest entries at the bottom of each section.
 | 2026-11-16 | Email bodies capped at 6,000 characters; plain text preferred over HTML | One long email can't flood the model's context or the token budget | Passing whole emails through |
 | 2026-11-16 | Message IDs validated against a strict pattern before use in a URL | The ID comes from the model, so it's checked before being placed in a request path | Trusting the model's argument |
 | 2026-11-16 | Scope names kept in `scopes.py`, a module with no imports | Sign-in code and tools both need them; a shared leaf module avoids a circular import | Defining them in `auth.py` and importing that from the tools |
+
+## Web search and Google Drive
+
+| Date | Decision | Why | Alternative considered |
+|---|---|---|---|
+| 2026-11-16 | Web search through Tavily | Returns a short answer plus trimmed source text, so the model doesn't read whole pages; free tier | Gemini's built-in Google Search grounding, which can't be shown as a tool card or swapped with the model |
+| 2026-11-16 | Search key is optional; without it the tool reports that search isn't set up | The rest of the app runs with no extra account | Refusing to start without the key |
+| 2026-11-16 | Drive access is `drive.readonly` | Rain can find and read files but can't edit, share or delete them | Full `drive` access |
+| 2026-11-16 | Google Docs, Sheets and Slides are read through Drive's export to plain text or CSV | One permission and one code path cover all three | Separate Docs, Sheets and Slides APIs, each with its own scope and format |
+| 2026-11-16 | File contents capped at 8,000 characters; PDFs and images not read yet | Keeps one file from flooding the model's context; PDF parsing is a separate piece of work | Passing whole files through |
+| 2026-11-16 | Quotes in a Drive search are escaped before building the query | The words come from the model, so they can't be allowed to change the query's meaning | Inserting the text as it is |
+| 2026-11-16 | Google Photos deferred | Google's API only allows photos the user picks in a separate picker screen, which needs its own interface work | Building the picker flow during Day 2 |

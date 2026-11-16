@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     # Set to an empty string in .env to disable falling back.
     gemini_fallback_model: str = "gemini-2.5-flash"
 
+    # --- Web search ---------------------------------------------------------
+    # Free key from tavily.com. Empty means the web_search tool reports that
+    # search isn't set up, and everything else still works.
+    tavily_api_key: str = ""
+
     # --- Database -----------------------------------------------------------
     # Neon Postgres. Must use the postgresql+asyncpg:// scheme so SQLAlchemy
     # picks the async driver.

@@ -36,17 +36,21 @@ export async function logout(): Promise<void> {
 // see Google's consent screen.
 export const LOGIN_URL = `${API_URL}/auth/google/login`;
 
-// ---- Calendar and Gmail access ------------------------------------------------
+// ---- Google apps access ------------------------------------------------
 
-// Same sign-in route, but also asks Google for Calendar and Gmail permission.
+// Same sign-in route, but also asks Google for Calendar, Gmail and Drive
+// permission.
 export const CONNECT_URL = `${API_URL}/auth/google/login?connect=true`;
 
 // Must match apps/api/scopes.py.
 const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events";
 const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+const DRIVE_READ_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 
-// Has this user granted both? Google lets people untick permissions on the
+// Has this user granted all of them? Google lets people untick permissions on the
 // consent screen, so check what was actually granted, not what was asked for.
 export function hasGoogleAccess(me: Me): boolean {
-  return me.scopes.includes(CALENDAR_SCOPE) && me.scopes.includes(GMAIL_READ_SCOPE);
+  return [CALENDAR_SCOPE, GMAIL_READ_SCOPE, DRIVE_READ_SCOPE].every((scope) =>
+    me.scopes.includes(scope),
+  );
 }
