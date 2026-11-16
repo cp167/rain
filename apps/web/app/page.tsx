@@ -13,7 +13,9 @@ import {
   logout,
   type Me,
 } from "@/lib/api";
+import type { ServerEvent } from "@/lib/events";
 import { useRain } from "@/lib/useRain";
+import { useVoice } from "@/lib/useVoice";
 
 const STATE_LABEL: Record<string, string> = {
   idle: "Idle",
@@ -43,8 +45,35 @@ export default function Home() {
   const [draft, setDraft] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  // The voice hook needs things from the chat hook (busy, send) and the chat
+  // hook needs to pass events to the voice hook. A ref breaks that circle:
+  // useRain calls whatever function the ref holds at that moment.
+  const voiceEventRef = useRef<((event: ServerEvent) => void) | null>(null);
+
   const { connected, state, messages, busy, metrics, error, send, interrupt } =
-    useRain();
+    useRain({ onEvent: (event) => voiceEventRef.current?.(event) });
+
+  const voice = useVoice({ busy, onTranscript: send });
+
+  useEffect(() => {
+    voiceEventRef.current = voice.handleEvent;
+  }, [voice.handleEvent]);
+
+  // What Rain is doing, from the user's point of view. The server's
+  // "speaking" means text is being written; with voice on, what matters is
+  // whether audio is actually playing or the mic is live.
+  const displayState = voice.speaking
+    ? "speaking"
+    : voice.listening
+      ? "listening"
+      : state === "speaking" && voice.voiceOn
+        ? "thinking"
+        : state;
+
+  function handleStop() {
+    voice.stopSpeaking();
+    if (busy) interrupt();
+  }
 
   // Who is signed in? Also read the ?auth= flag the backend adds after the
   // Google redirect, then tidy it out of the address bar.
@@ -92,12 +121,12 @@ export default function Home() {
               className={`h-2 w-2 rounded-full ${
                 !connected
                   ? "bg-red-500"
-                  : state === "idle"
+                  : displayState === "idle"
                     ? "bg-emerald-500"
                     : "bg-cyan-400 animate-pulse"
               }`}
             />
-            {connected ? STATE_LABEL[state] : "Disconnected"}
+            {connected ? STATE_LABEL[displayState] : "Disconnected"}
           </span>
         </div>
 
@@ -138,6 +167,12 @@ export default function Home() {
           </a>
         )}
       </header>
+
+      {voice.voiceError && (
+        <div className="px-6 py-2 text-sm bg-amber-500/10 text-amber-300 border-b border-amber-500/20">
+          {voice.voiceError}
+        </div>
+      )}
 
       {authNotice && (
         <div className="px-6 py-2 text-sm bg-amber-500/10 text-amber-300 border-b border-amber-500/20">
@@ -211,14 +246,37 @@ export default function Home() {
           <input
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder={connected ? "Message Rain" : "Connecting…"}
+            placeholder={
+              !connected
+                ? "Connecting…"
+                : voice.interim
+                  ? voice.interim
+                  : voice.listening
+                    ? "Listening… just talk"
+                    : "Message Rain"
+            }
             disabled={!connected}
             className="flex-1 rounded-lg bg-neutral-900 border border-neutral-800 px-3 py-2 text-sm outline-none focus:border-cyan-500/60 disabled:opacity-50"
           />
-          {busy ? (
+          {voice.supported && (
             <button
               type="button"
-              onClick={interrupt}
+              onClick={voice.toggleVoice}
+              disabled={!connected}
+              title={voice.voiceOn ? "Turn voice off" : "Talk to Rain"}
+              className={`rounded-lg px-3 text-sm border disabled:opacity-40 ${
+                voice.voiceOn
+                  ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
+                  : "border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-neutral-100"
+              }`}
+            >
+              {voice.voiceOn ? "Voice on" : "Voice"}
+            </button>
+          )}
+          {busy || voice.speaking ? (
+            <button
+              type="button"
+              onClick={handleStop}
               className="rounded-lg px-4 text-sm bg-neutral-800 hover:bg-neutral-700"
             >
               Stop

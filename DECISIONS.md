@@ -136,3 +136,15 @@ chosen over. Newest entries at the bottom of each section.
 | 2026-11-16 | File contents capped at 8,000 characters; PDFs and images not read yet | Keeps one file from flooding the model's context; PDF parsing is a separate piece of work | Passing whole files through |
 | 2026-11-16 | Quotes in a Drive search are escaped before building the query | The words come from the model, so they can't be allowed to change the query's meaning | Inserting the text as it is |
 | 2026-11-16 | Google Photos deferred | Google's API only allows photos the user picks in a separate picker screen, which needs its own interface work | Building the picker flow during Day 2 |
+
+## Voice
+
+| Date | Decision | Why | Alternative considered |
+|---|---|---|---|
+| 2026-11-17 | First voice version uses the browser's built-in speech recognition and speech synthesis | Free, no keys, no backend changes; proves the whole spoken loop before paying for better services | Starting with hosted Whisper and a paid voice, which adds two accounts and audio streaming before anything works |
+| 2026-11-17 | Replies are spoken sentence by sentence as tokens stream in | Rain starts talking after the first sentence instead of waiting for the full reply | Speaking only once the reply is complete |
+| 2026-11-17 | A sentence ends at . ! or ? followed by a space | Decimals like "3.5" and abbreviations mid-token aren't cut in half | Splitting on every full stop |
+| 2026-11-17 | The microphone is off while Rain is working or speaking | Browser speech recognition has no echo cancellation, so Rain would hear its own voice and answer itself | Listening continuously, which needs echo-cancelled audio capture (planned with the speech upgrade) |
+| 2026-11-17 | Interrupting is a Stop button for now | Follows from the microphone being off during speech | Voice barge-in, which arrives with echo-cancelled capture |
+| 2026-11-17 | All voice logic lives in one hook, `useVoice()`, fed by an `onEvent` callback from `useRain()` | The speech provider can be swapped later without touching the chat or the page | Speech code mixed into the page component |
+| 2026-11-17 | The status shown to the user comes from audio playback and the microphone, not the server's state | The server finishes writing text before the voice finishes saying it | Showing the server's state directly |

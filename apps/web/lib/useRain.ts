@@ -34,8 +34,21 @@ export type TurnMetrics = {
 
 const RECONNECT_DELAY_MS = 1500;
 
-export function useRain() {
+type Options = {
+  // Called with every event from the server, as well as updating the state
+  // below. The voice layer uses this to speak text as it streams in.
+  onEvent?: (event: ServerEvent) => void;
+};
+
+export function useRain({ onEvent }: Options = {}) {
   const socketRef = useRef<WebSocket | null>(null);
+
+  // Kept in a ref so the socket, which is set up once, always calls the
+  // newest version of the callback.
+  const onEventRef = useRef(onEvent);
+  useEffect(() => {
+    onEventRef.current = onEvent;
+  }, [onEvent]);
 
   const [connected, setConnected] = useState(false);
   const [state, setState] = useState<AssistantState>("idle");
@@ -61,6 +74,8 @@ export function useRain() {
     }
 
     function handle(event: ServerEvent) {
+      onEventRef.current?.(event);
+
       switch (event.type) {
         case "state":
           setState(event.state);
