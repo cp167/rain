@@ -39,6 +39,13 @@ class Settings(BaseSettings):
     # search isn't set up, and everything else still works.
     tavily_api_key: str = ""
 
+    # --- Voice --------------------------------------------------------------
+    # Free key from deepgram.com. Empty means the browser's built-in voice is
+    # used instead.
+    deepgram_api_key: str = ""
+    # Which Deepgram voice Rain speaks with.
+    tts_voice: str = "aura-2-thalia-en"
+
     # --- Database -----------------------------------------------------------
     # Neon Postgres. Must use the postgresql+asyncpg:// scheme so SQLAlchemy
     # picks the async driver.

@@ -1,10 +1,13 @@
 "use client";
 
-// Day 1 interface: sign in, see who you are, and chat with Rain over the
-// WebSocket. Deliberately plain — the futuristic HUD replaces this on Day 5,
-// built on the same useRain() hook.
+// Rain's interface. Voice comes first: the orb fills the screen, you tap it
+// and talk. A button in the header switches to a text chat of the same
+// conversation. Both views are drawn from the same two hooks:
+//   useRain()  - the connection to the backend and the conversation
+//   useVoice() - the microphone and Rain's spoken voice
 
 import { useEffect, useRef, useState } from "react";
+import Orb from "@/components/Orb";
 import {
   CONNECT_URL,
   fetchMe,
@@ -13,11 +16,11 @@ import {
   logout,
   type Me,
 } from "@/lib/api";
-import type { ServerEvent } from "@/lib/events";
-import { useRain } from "@/lib/useRain";
+import type { AssistantState, ServerEvent } from "@/lib/events";
+import { useRain, type ToolActivity } from "@/lib/useRain";
 import { useVoice } from "@/lib/useVoice";
 
-const STATE_LABEL: Record<string, string> = {
+const STATE_LABEL: Record<AssistantState, string> = {
   idle: "Idle",
   listening: "Listening",
   thinking: "Thinking…",
@@ -38,10 +41,40 @@ const TOOL_LABEL: Record<string, string> = {
   web_search: "Web search",
 };
 
+// One small card per tool call, updated live as the tool runs.
+function ToolCards({ tools }: { tools: ToolActivity[] }) {
+  return (
+    <>
+      {tools.map((tool) => (
+        <div
+          key={tool.callId}
+          className="flex items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-900/50 px-3 py-1.5 text-xs font-mono text-neutral-400"
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              tool.status === "running"
+                ? "bg-cyan-400 animate-pulse"
+                : tool.status === "ok"
+                  ? "bg-emerald-500"
+                  : "bg-red-500"
+            }`}
+          />
+          <span className="text-neutral-300">{TOOL_LABEL[tool.name] ?? tool.name}</span>
+          {tool.summary && <span>· {tool.summary}</span>}
+          {tool.durationMs !== null && (
+            <span className="text-neutral-600">{tool.durationMs} ms</span>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
 export default function Home() {
   // undefined = still checking, null = signed out
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [mode, setMode] = useState<"voice" | "chat">("voice");
   const [draft, setDraft] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -62,18 +95,13 @@ export default function Home() {
   // What Rain is doing, from the user's point of view. The server's
   // "speaking" means text is being written; with voice on, what matters is
   // whether audio is actually playing or the mic is live.
-  const displayState = voice.speaking
+  const displayState: AssistantState = voice.speaking
     ? "speaking"
     : voice.listening
       ? "listening"
       : state === "speaking" && voice.voiceOn
         ? "thinking"
         : state;
-
-  function handleStop() {
-    voice.stopSpeaking();
-    if (busy) interrupt();
-  }
 
   // Who is signed in? Also read the ?auth= flag the backend adds after the
   // Google redirect, then tidy it out of the address bar.
@@ -94,10 +122,10 @@ export default function Home() {
       });
   }, []);
 
-  // Keep the newest message in view as tokens stream in.
+  // In chat view, keep the newest message in sight as tokens stream in.
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [messages, mode]);
 
   async function handleLogout() {
     await logout();
@@ -110,8 +138,33 @@ export default function Home() {
     setDraft("");
   }
 
+  function handleStop() {
+    voice.stopSpeaking();
+    if (busy) interrupt();
+  }
+
+  // The orb is one button with three jobs, depending on the moment.
+  function handleOrbClick() {
+    if (!voice.voiceOn) voice.toggleVoice(); // start talking
+    else if (busy || voice.speaking) handleStop(); // cut Rain off
+    else voice.toggleVoice(); // switch voice off
+  }
+
+  const lastUser = [...messages].reverse().find((m) => m.role === "user");
+  const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+
+  const orbHint = !voice.supported
+    ? "Voice needs Chrome or Edge. Use Chat instead."
+    : !connected
+      ? "Connecting…"
+      : !voice.voiceOn
+        ? "Tap the orb to talk"
+        : busy || voice.speaking
+          ? "Tap to interrupt"
+          : "Listening. Tap to turn voice off";
+
   return (
-    <main className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col">
+    <main className="h-screen bg-neutral-950 text-neutral-100 flex flex-col">
       {/* Header */}
       <header className="flex items-center justify-between px-6 py-4 border-b border-neutral-800">
         <div className="flex items-center gap-3">
@@ -130,175 +183,179 @@ export default function Home() {
           </span>
         </div>
 
-        {me === undefined ? null : me ? (
-          <div className="flex items-center gap-3">
-            {!hasGoogleAccess(me) && (
-              <a
-                href={CONNECT_URL}
-                className="text-xs rounded-md border border-cyan-500/40 text-cyan-300 px-2.5 py-1 hover:bg-cyan-500/10"
-              >
-                Connect Google apps
-              </a>
-            )}
-            {me.picture && (
-              // Plain <img>: next/image would need Google's host allow-listed.
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={me.picture}
-                alt=""
-                referrerPolicy="no-referrer"
-                className="h-8 w-8 rounded-full"
-              />
-            )}
-            <span className="text-sm text-neutral-300">{me.name ?? me.email}</span>
-            <button
-              onClick={handleLogout}
-              className="text-xs text-neutral-400 hover:text-neutral-100"
-            >
-              Sign out
-            </button>
-          </div>
-        ) : (
-          <a
-            href={LOGIN_URL}
-            className="text-sm rounded-md bg-neutral-100 text-neutral-900 px-3 py-1.5 hover:bg-white"
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => setMode(mode === "voice" ? "chat" : "voice")}
+            className="text-xs rounded-md border border-neutral-700 text-neutral-300 px-2.5 py-1 hover:bg-neutral-800"
           >
-            Sign in with Google
-          </a>
-        )}
+            {mode === "voice" ? "Chat" : "Voice"}
+          </button>
+
+          {me === undefined ? null : me ? (
+            <>
+              {!hasGoogleAccess(me) && (
+                <a
+                  href={CONNECT_URL}
+                  className="text-xs rounded-md border border-cyan-500/40 text-cyan-300 px-2.5 py-1 hover:bg-cyan-500/10"
+                >
+                  Connect Google apps
+                </a>
+              )}
+              {me.picture && (
+                // Plain <img>: next/image would need Google's host allow-listed.
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={me.picture}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="h-8 w-8 rounded-full"
+                />
+              )}
+              <span className="text-sm text-neutral-300">{me.name ?? me.email}</span>
+              <button
+                onClick={handleLogout}
+                className="text-xs text-neutral-400 hover:text-neutral-100"
+              >
+                Sign out
+              </button>
+            </>
+          ) : (
+            <a
+              href={LOGIN_URL}
+              className="text-sm rounded-md bg-neutral-100 text-neutral-900 px-3 py-1.5 hover:bg-white"
+            >
+              Sign in with Google
+            </a>
+          )}
+        </div>
       </header>
 
-      {voice.voiceError && (
+      {(voice.voiceError || authNotice) && (
         <div className="px-6 py-2 text-sm bg-amber-500/10 text-amber-300 border-b border-amber-500/20">
-          {voice.voiceError}
+          {voice.voiceError ?? authNotice}
         </div>
       )}
 
-      {authNotice && (
-        <div className="px-6 py-2 text-sm bg-amber-500/10 text-amber-300 border-b border-amber-500/20">
-          {authNotice}
-        </div>
-      )}
+      {mode === "voice" ? (
+        /* ---- Voice view: the orb ---- */
+        <section className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
+          <button
+            onClick={handleOrbClick}
+            disabled={!connected || !voice.supported}
+            aria-label={orbHint}
+            className="rounded-full outline-none cursor-pointer disabled:cursor-default disabled:opacity-50"
+          >
+            <Orb state={displayState} active={voice.voiceOn} getLevel={voice.getLevel} />
+          </button>
 
-      {/* Conversation */}
-      <section className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-2xl space-y-4">
-          {messages.length === 0 && (
-            <p className="text-neutral-500 text-sm">
-              {me ? `Hey ${me.name?.split(" ")[0] ?? "there"} — say something.` : "Say something."}
-            </p>
+          <p className="text-xs font-mono uppercase tracking-[0.2em] text-neutral-500">
+            {orbHint}
+          </p>
+
+          {/* What you said (live while you speak). */}
+          <p className="min-h-5 max-w-xl text-sm text-neutral-500">
+            {voice.interim || lastUser?.text || ""}
+          </p>
+
+          {lastAssistant && lastAssistant.tools.length > 0 && (
+            <div className="flex flex-wrap justify-center gap-2">
+              <ToolCards tools={lastAssistant.tools} />
+            </div>
           )}
 
-          {messages.map((m) => (
-            <div
-              key={m.id}
-              className={
-                m.role === "user"
-                  ? "flex flex-col items-end gap-1.5"
-                  : "flex flex-col items-start gap-1.5"
-              }
-            >
-              {/* Tool cards: one per tool call, updated live. */}
-              {m.tools.map((tool) => (
+          {/* What Rain is saying. */}
+          <p className="max-w-2xl max-h-40 overflow-y-auto text-lg leading-relaxed text-neutral-100 whitespace-pre-wrap">
+            {/* With voice on, show only what has been spoken so far, so the
+                words appear in step with Rain's voice. */}
+            {voice.voiceOn ? voice.spokenText : (lastAssistant?.text ?? "")}
+          </p>
+
+          {error && <p className="text-sm text-red-400">{error}</p>}
+        </section>
+      ) : (
+        /* ---- Chat view: the full conversation and a text box ---- */
+        <>
+          <section className="flex-1 min-h-0 overflow-y-auto px-6 py-6">
+            <div className="mx-auto max-w-2xl space-y-4">
+              {messages.length === 0 && (
+                <p className="text-neutral-500 text-sm">
+                  {me ? `Hey ${me.name?.split(" ")[0] ?? "there"}, say something.` : "Say something."}
+                </p>
+              )}
+
+              {messages.map((m) => (
                 <div
-                  key={tool.callId}
-                  className="flex items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-900/50 px-3 py-1.5 text-xs font-mono text-neutral-400"
+                  key={m.id}
+                  className={
+                    m.role === "user"
+                      ? "flex flex-col items-end gap-1.5"
+                      : "flex flex-col items-start gap-1.5"
+                  }
                 >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      tool.status === "running"
-                        ? "bg-cyan-400 animate-pulse"
-                        : tool.status === "ok"
-                          ? "bg-emerald-500"
-                          : "bg-red-500"
-                    }`}
-                  />
-                  <span className="text-neutral-300">{TOOL_LABEL[tool.name] ?? tool.name}</span>
-                  {tool.summary && <span>· {tool.summary}</span>}
-                  {tool.durationMs !== null && (
-                    <span className="text-neutral-600">{tool.durationMs} ms</span>
+                  <ToolCards tools={m.tools} />
+
+                  {(m.text || m.tools.length === 0) && (
+                    <div
+                      className={`max-w-[80%] rounded-2xl px-4 py-2 text-sm leading-relaxed whitespace-pre-wrap ${
+                        m.role === "user"
+                          ? "bg-cyan-500/15 text-cyan-50"
+                          : "bg-neutral-900 text-neutral-200"
+                      }`}
+                    >
+                      {m.text || <span className="text-neutral-500">…</span>}
+                    </div>
                   )}
                 </div>
               ))}
 
-              {(m.text || m.tools.length === 0) && (
-                <div
-                  className={`max-w-[80%] rounded-2xl px-4 py-2 text-sm leading-relaxed whitespace-pre-wrap ${
-                    m.role === "user"
-                      ? "bg-cyan-500/15 text-cyan-50"
-                      : "bg-neutral-900 text-neutral-200"
-                  }`}
-                >
-                  {m.text || <span className="text-neutral-500">…</span>}
-                </div>
-              )}
+              {error && <p className="text-sm text-red-400">{error}</p>}
+              <div ref={bottomRef} />
             </div>
-          ))}
+          </section>
 
-          {error && <p className="text-sm text-red-400">{error}</p>}
-          <div ref={bottomRef} />
-        </div>
-      </section>
+          <div className="border-t border-neutral-800 px-6 pt-4">
+            <form onSubmit={handleSubmit} className="mx-auto max-w-2xl flex gap-2">
+              <input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={connected ? "Message Rain" : "Connecting…"}
+                disabled={!connected}
+                className="flex-1 rounded-lg bg-neutral-900 border border-neutral-800 px-3 py-2 text-sm outline-none focus:border-cyan-500/60 disabled:opacity-50"
+              />
+              {busy || voice.speaking ? (
+                <button
+                  type="button"
+                  onClick={handleStop}
+                  className="rounded-lg px-4 text-sm bg-neutral-800 hover:bg-neutral-700"
+                >
+                  Stop
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!connected || !draft.trim()}
+                  className="rounded-lg px-4 text-sm bg-cyan-500 text-neutral-950 font-medium disabled:opacity-40"
+                >
+                  Send
+                </button>
+              )}
+            </form>
+          </div>
+        </>
+      )}
 
-      {/* Input + metrics */}
-      <footer className="border-t border-neutral-800 px-6 py-4">
-        <form onSubmit={handleSubmit} className="mx-auto max-w-2xl flex gap-2">
-          <input
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={
-              !connected
-                ? "Connecting…"
-                : voice.interim
-                  ? voice.interim
-                  : voice.listening
-                    ? "Listening… just talk"
-                    : "Message Rain"
-            }
-            disabled={!connected}
-            className="flex-1 rounded-lg bg-neutral-900 border border-neutral-800 px-3 py-2 text-sm outline-none focus:border-cyan-500/60 disabled:opacity-50"
-          />
-          {voice.supported && (
-            <button
-              type="button"
-              onClick={voice.toggleVoice}
-              disabled={!connected}
-              title={voice.voiceOn ? "Turn voice off" : "Talk to Rain"}
-              className={`rounded-lg px-3 text-sm border disabled:opacity-40 ${
-                voice.voiceOn
-                  ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
-                  : "border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-neutral-100"
-              }`}
-            >
-              {voice.voiceOn ? "Voice on" : "Voice"}
-            </button>
-          )}
-          {busy || voice.speaking ? (
-            <button
-              type="button"
-              onClick={handleStop}
-              className="rounded-lg px-4 text-sm bg-neutral-800 hover:bg-neutral-700"
-            >
-              Stop
-            </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={!connected || !draft.trim()}
-              className="rounded-lg px-4 text-sm bg-cyan-500 text-neutral-950 font-medium disabled:opacity-40"
-            >
-              Send
-            </button>
-          )}
-        </form>
-
-        {metrics && (
-          <p className="mx-auto max-w-2xl mt-2 text-xs font-mono text-neutral-500">
-            first token {metrics.ttftMs ?? "–"} ms · total {metrics.totalMs ?? "–"} ms · tokens{" "}
-            {metrics.inputTokens ?? "–"} in / {metrics.outputTokens ?? "–"} out
-            {metrics.toolCalls > 0 && ` · ${metrics.toolCalls} tool ${metrics.toolCalls === 1 ? "call" : "calls"}`}
-          </p>
-        )}
+      {/* Metrics for the last turn */}
+      <footer className="px-6 py-3">
+        <p className="mx-auto max-w-2xl min-h-4 text-center text-xs font-mono text-neutral-600">
+          {metrics &&
+            `first token ${metrics.ttftMs ?? "–"} ms · total ${metrics.totalMs ?? "–"} ms · tokens ${
+              metrics.inputTokens ?? "–"
+            } in / ${metrics.outputTokens ?? "–"} out${
+              metrics.toolCalls > 0
+                ? ` · ${metrics.toolCalls} tool ${metrics.toolCalls === 1 ? "call" : "calls"}`
+                : ""
+            }`}
+        </p>
       </footer>
     </main>
   );

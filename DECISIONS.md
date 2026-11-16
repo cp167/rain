@@ -148,3 +148,10 @@ chosen over. Newest entries at the bottom of each section.
 | 2026-11-17 | Interrupting is a Stop button for now | Follows from the microphone being off during speech | Voice barge-in, which arrives with echo-cancelled capture |
 | 2026-11-17 | All voice logic lives in one hook, `useVoice()`, fed by an `onEvent` callback from `useRain()` | The speech provider can be swapped later without touching the chat or the page | Speech code mixed into the page component |
 | 2026-11-17 | The status shown to the user comes from audio playback and the microphone, not the server's state | The server finishes writing text before the voice finishes saying it | Showing the server's state directly |
+| 2026-11-17 | Rain's voice comes from Deepgram Aura-2, one sentence per request to `/v1/speak` | Natural voice with low delay; one account will also cover speech-to-text later | The browser's built-in voice (robotic), or ElevenLabs (smaller free allowance) |
+| 2026-11-17 | Speech requests go through the backend's `/tts` endpoint | The Deepgram key never reaches the browser | Calling Deepgram straight from the frontend |
+| 2026-11-17 | Each sentence's audio is requested as soon as it is complete, while earlier ones still play | No gap between sentences | Requesting each sentence only when the previous one finishes |
+| 2026-11-17 | If the backend has no voice key, the browser's voice is used | The app still talks without the extra account | Failing silently |
+| 2026-11-17 | Audio is played through the Web Audio API with an analyser node | The orb can read the real loudness of Rain's voice and of the microphone | An `<audio>` element, which plays sound but can't be measured |
+| 2026-11-17 | Voice-first layout: the orb is the main screen and the main control; chat is a toggle | Matches how the assistant is meant to be used; the full transcript is still one click away | Chat-first with a voice button |
+| 2026-11-17 | The orb is drawn on a 2D canvas for now | No extra libraries, and it already follows real audio; the 3D version is Day 5 work | Adding three.js before the voice pipeline is finished |

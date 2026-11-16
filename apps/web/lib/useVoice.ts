@@ -1,17 +1,17 @@
 "use client";
 
-// Voice in and voice out, using what the browser already has built in:
+// Voice in and voice out.
 //
-//   Speech recognition (speech -> text): the Web Speech API. Chrome and Edge
-//   send the microphone audio to a speech service and return text.
+//   Listening (speech -> text): the browser's Web Speech API. Chrome and
+//   Edge send the microphone audio to a speech service and return text.
 //
-//   Speech synthesis (text -> speech): the browser's own voices.
-//
-// Both are free and need no keys, which makes them the right first version.
-// Their limits (Chrome/Edge only, robotic voices, no talking over Rain) are
-// what the later upgrade to dedicated speech services fixes.
+//   Speaking (text -> speech): each sentence is sent to the backend's /tts
+//   endpoint, which returns natural-sounding audio. If the backend has no
+//   voice key, the browser's built-in voice is used instead.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { API_URL } from "./api";
+import { AudioEngine } from "./audio";
 import type { ServerEvent } from "./events";
 
 // TypeScript doesn't ship types for speech recognition, so describe the
@@ -40,6 +40,12 @@ function getRecognitionClass(): RecognitionClass | null {
 }
 
 const SPEECH_LANG = "en-IN";
+
+// How long to keep listening with nothing said before switching voice off.
+const SILENCE_TIMEOUT_MS = 8000;
+
+// One audio engine for the page. Creating it does nothing until it is used.
+const engine = new AudioEngine();
 
 // Pull complete sentences off the front of `buffer`. A sentence ends at
 // . ! or ? followed by a space, so "3.5 degrees" isn't cut in half.
@@ -76,6 +82,12 @@ export function useVoice({ busy, onTranscript }: Options) {
   const [speaking, setSpeaking] = useState(false); // Rain's voice is playing
   const [interim, setInterim] = useState(""); // words heard so far
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  // The part of Rain's reply that has been spoken so far. The voice view
+  // shows this instead of the raw text, so words appear as they are heard.
+  const [spokenText, setSpokenText] = useState("");
+  // True between turns, so the first text of a new reply clears the old one.
+  const newTurnRef = useRef(true);
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const recognitionRef = useRef<Recognition | null>(null);
   const wantListeningRef = useRef(false);
@@ -89,6 +101,13 @@ export function useVoice({ busy, onTranscript }: Options) {
   // Goes up every time speech is stopped. Sentences queued before the stop
   // carry the old number, so their late "finished" callbacks are ignored.
   const generationRef = useRef(0);
+  // Sentences play one after another by chaining onto this promise.
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
+  // Whether the backend can produce speech. Assumed yes until it says no.
+  const serverVoiceRef = useRef(true);
+  const usingBrowserVoiceRef = useRef(false);
+  const speakingRef = useRef(false);
+  const listeningRef = useRef(false);
 
   useEffect(() => {
     onTranscriptRef.current = onTranscript;
@@ -104,33 +123,79 @@ export function useVoice({ busy, onTranscript }: Options) {
 
   // ---- Speaking ---------------------------------------------------------------
 
-  const speak = useCallback((text: string) => {
-    const cleaned = cleanForSpeech(text);
-    if (!cleaned) return;
-
-    const generation = generationRef.current;
-    const utterance = new SpeechSynthesisUtterance(cleaned);
-    utterance.lang = SPEECH_LANG;
-    utterance.rate = 1.05;
-
-    const finished = () => {
-      if (generation !== generationRef.current) return; // stopped meanwhile
-      pendingRef.current = Math.max(0, pendingRef.current - 1);
-      if (pendingRef.current === 0) setSpeaking(false);
-    };
-    utterance.onend = finished;
-    utterance.onerror = finished;
-
-    pendingRef.current += 1;
-    setSpeaking(true);
-    // The browser keeps its own queue, so sentences play one after another.
-    window.speechSynthesis.speak(utterance);
+  // Ask the backend for natural-sounding audio of one sentence.
+  const fetchSpeech = useCallback(async (text: string): Promise<AudioBuffer | null> => {
+    if (!serverVoiceRef.current) return null;
+    const response = await fetch(`${API_URL}/tts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ text }),
+    });
+    if (response.status === 503) {
+      // No voice key on the server: stop asking, use the browser's voice.
+      serverVoiceRef.current = false;
+      return null;
+    }
+    if (!response.ok) return null;
+    return engine.decode(await response.arrayBuffer());
   }, []);
+
+  // The fallback: the browser's built-in voice.
+  const browserSpeak = useCallback((text: string): Promise<void> => {
+    return new Promise((resolve) => {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = SPEECH_LANG;
+      utterance.rate = 1.05;
+      utterance.onend = () => resolve();
+      utterance.onerror = () => resolve();
+      window.speechSynthesis.speak(utterance);
+    });
+  }, []);
+
+  const speak = useCallback(
+    (text: string) => {
+      const cleaned = cleanForSpeech(text);
+      if (!cleaned) return;
+
+      const generation = generationRef.current;
+      const stale = () => generation !== generationRef.current;
+
+      pendingRef.current += 1;
+      setSpeaking(true);
+
+      // Start downloading this sentence's audio right away, even while an
+      // earlier sentence is still playing, so there is no gap between them.
+      const audio = fetchSpeech(cleaned).catch(() => null);
+
+      // Each sentence waits for the one before it, so they play in order.
+      queueRef.current = queueRef.current
+        .then(async () => {
+          if (stale()) return;
+          const buffer = await audio;
+          if (stale()) return;
+          usingBrowserVoiceRef.current = buffer === null;
+          // Reveal this sentence's text at the moment its audio starts.
+          setSpokenText((shown) => (shown ? `${shown} ${cleaned}` : cleaned));
+          if (buffer) await engine.play(buffer);
+          else await browserSpeak(cleaned);
+        })
+        .catch(() => undefined)
+        .then(() => {
+          if (stale()) return;
+          pendingRef.current = Math.max(0, pendingRef.current - 1);
+          if (pendingRef.current === 0) setSpeaking(false);
+        });
+    },
+    [fetchSpeech, browserSpeak],
+  );
 
   const stopSpeaking = useCallback(() => {
     generationRef.current += 1;
     pendingRef.current = 0;
     bufferRef.current = "";
+    queueRef.current = Promise.resolve();
+    engine.stop();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
@@ -144,6 +209,10 @@ export function useVoice({ busy, onTranscript }: Options) {
       if (!voiceOnRef.current) return;
 
       if (event.type === "token") {
+        if (newTurnRef.current) {
+          newTurnRef.current = false;
+          setSpokenText("");
+        }
         const { sentences, rest } = takeSentences(bufferRef.current + event.text);
         bufferRef.current = rest;
         sentences.forEach(speak);
@@ -152,6 +221,7 @@ export function useVoice({ busy, onTranscript }: Options) {
         const rest = bufferRef.current;
         bufferRef.current = "";
         speak(rest);
+        newTurnRef.current = true;
       }
     },
     [speak],
@@ -170,12 +240,24 @@ export function useVoice({ busy, onTranscript }: Options) {
     if (!RecognitionImpl) return;
 
     if (!wantListening) {
+      clearTimeout(silenceTimerRef.current);
       recognitionRef.current?.abort();
       recognitionRef.current = null;
       setListening(false);
       setInterim("");
       return;
     }
+
+    // If nothing is heard for a while, switch voice off instead of
+    // leaving the microphone open. Any speech restarts the countdown.
+    function resetSilenceTimer() {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = setTimeout(() => {
+        engine.stopMic();
+        setVoiceOn(false);
+      }, SILENCE_TIMEOUT_MS);
+    }
+    resetSilenceTimer();
 
     function start() {
       if (!RecognitionImpl || !wantListeningRef.current) return;
@@ -186,6 +268,7 @@ export function useVoice({ busy, onTranscript }: Options) {
       recognition.interimResults = true; // show words as they're heard
 
       recognition.onresult = (event) => {
+        resetSilenceTimer();
         let finalText = "";
         let partial = "";
         for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -233,6 +316,7 @@ export function useVoice({ busy, onTranscript }: Options) {
     start();
 
     return () => {
+      clearTimeout(silenceTimerRef.current);
       wantListeningRef.current = false;
       recognitionRef.current?.abort();
       recognitionRef.current = null;
@@ -241,9 +325,40 @@ export function useVoice({ busy, onTranscript }: Options) {
 
   const toggleVoice = useCallback(() => {
     setVoiceError(null);
-    if (voiceOnRef.current) stopSpeaking();
-    setVoiceOn(!voiceOnRef.current);
+    if (voiceOnRef.current) {
+      stopSpeaking();
+      engine.stopMic();
+      setVoiceOn(false);
+    } else {
+      // This runs inside a click, which is what lets the browser start audio.
+      engine.unlock();
+      // The mic level only drives the orb, so failing here isn't fatal.
+      engine.startMic().catch(() => undefined);
+      setVoiceOn(true);
+    }
   }, [stopSpeaking]);
+
+  useEffect(() => {
+    speakingRef.current = speaking;
+    listeningRef.current = listening;
+  }, [speaking, listening]);
+
+  // Release the microphone if the page is closed with voice still on.
+  useEffect(() => {
+    return () => engine.stopMic();
+  }, []);
+
+  // How loud the sound is right now, 0 to 1. The orb reads this every frame:
+  // Rain's voice while speaking, the microphone while listening.
+  const getLevel = useCallback((): number => {
+    if (speakingRef.current) {
+      // The browser's built-in voice can't be measured, so pulse gently.
+      if (usingBrowserVoiceRef.current) return 0.35 + 0.25 * Math.sin(performance.now() / 110);
+      return engine.outputLevel();
+    }
+    if (listeningRef.current) return engine.micLevel();
+    return 0;
+  }, []);
 
   return {
     supported,
@@ -251,9 +366,11 @@ export function useVoice({ busy, onTranscript }: Options) {
     listening,
     speaking,
     interim,
+    spokenText,
     voiceError,
     toggleVoice,
     stopSpeaking,
     handleEvent,
+    getLevel,
   };
 }
