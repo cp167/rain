@@ -9,7 +9,7 @@ export type AssistantState = "idle" | "listening" | "thinking" | "speaking";
 // ---- Browser -> server ------------------------------------------------------
 
 export type ClientEvent =
-  | { type: "user_message"; text: string }
+  | { type: "user_message"; text: string; timezone?: string }
   | { type: "interrupt" };
 
 // ---- Server -> browser ------------------------------------------------------
@@ -48,6 +48,7 @@ export type MetricsEvent = Base & {
   total_ms: number | null;
   input_tokens: number | null;
   output_tokens: number | null;
+  tool_calls: number;
 };
 
 export type ErrorEvent = Base & { type: "error"; message: string };

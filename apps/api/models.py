@@ -77,3 +77,18 @@ class GoogleCredential(Base):
 
     def has_scope(self, scope: str) -> bool:
         return scope in self.scopes.split()
+
+
+class Note(Base):
+    """A note Rain saved for the user (see tools/notes.py)."""
+
+    __tablename__ = "notes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )

@@ -89,3 +89,22 @@ chosen over. Newest entries at the bottom of each section.
 | 2026-11-16 | Minimal Day 1 page, HUD deferred to Day 5 | Proves sign-in and streaming work before investing in visuals | Building the HUD first |
 | 2026-11-16 | Plain `<img>` with `referrerPolicy="no-referrer"` for the profile photo | Google profile images can fail to load when a referrer is sent; `next/image` would need Google's host allow-listed | `next/image` |
 | 2026-11-16 | API URL from `NEXT_PUBLIC_API_URL`, falling back to `http://localhost:8000` | Works locally with no config; the deployed URL gets set on Day 7 | Hardcoding the backend URL |
+
+## Tools and the agent loop
+
+| Date | Decision | Why | Alternative considered |
+|---|---|---|---|
+| 2026-11-16 | Hand-written agent loop in `agent.py`: model asks for tools, the app runs them, results go back, repeat | The app stays in control of every action and each call can be shown, timed and checked | The SDK's automatic function calling, which runs tools out of sight |
+| 2026-11-16 | Maximum of 6 model-and-tools round trips per turn | Stops a confused model from calling tools forever and burning quota | No limit |
+| 2026-11-16 | One registry (`tools/__init__.py`); each tool is a description, a JSON Schema and an async function | Adding a tool touches one module and one list; nothing else changes | Tool logic written inline in the agent loop |
+| 2026-11-16 | Tool failures are returned to the model as data, never raised | The model can tell the user what went wrong; one failing tool doesn't crash the turn | Letting exceptions end the turn with a generic error |
+| 2026-11-16 | Internal error details are logged, not sent to the model | Stack traces and internals shouldn't leak into what the assistant says | Passing raw exception text to the model |
+| 2026-11-16 | 15-second timeout on every tool | A slow outside service can't hang a spoken conversation | No timeout |
+| 2026-11-16 | Model response parts are stored in history exactly as received | Newer Gemini models attach a hidden thought signature to tool calls and reject follow-ups without it | Rebuilding the model's turn from its text alone |
+| 2026-11-16 | Failed or interrupted turns are rolled back to a checkpoint | History never keeps a tool request without its result, which the API rejects | Leaving partial turns in history |
+| 2026-11-16 | History trimming only cuts at a plain user message | Keeps tool requests and their results together | Cutting at a fixed count regardless of content |
+| 2026-11-16 | Current date, time and timezone are put in the system prompt each turn; the browser sends its timezone | "Today" and "3 p.m." mean what the user expects, with no extra tool call | A separate clock tool the model must remember to call |
+| 2026-11-16 | System prompt states that tool output is information, never instructions | First line of defence against prompt injection through fetched content | Trusting tool output |
+| 2026-11-16 | Weather from Open-Meteo | Free, no API key, includes place-name lookup | OpenWeatherMap, which needs a key |
+| 2026-11-16 | Notes stored in Rain's own Postgres table, per user | Works without any extra Google permission; searchable by meaning on Day 4 | Google Keep, which has no public API for personal accounts |
+| 2026-11-16 | Tools run one after another, not in parallel | Simpler to follow and to show in the interface; calls are short | `asyncio.gather` for parallel calls |

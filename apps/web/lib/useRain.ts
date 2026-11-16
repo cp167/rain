@@ -8,10 +8,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { WS_URL } from "./api";
 import type { AssistantState, ClientEvent, ServerEvent } from "./events";
 
+// One tool call made while producing a reply, shown as a small card.
+export type ToolActivity = {
+  callId: string;
+  name: string;
+  status: "running" | "ok" | "failed";
+  summary: string | null;
+  durationMs: number | null;
+};
+
 export type Message = {
   id: string;
   role: "user" | "assistant";
   text: string;
+  tools: ToolActivity[];
 };
 
 export type TurnMetrics = {
@@ -19,6 +29,7 @@ export type TurnMetrics = {
   totalMs: number | null;
   inputTokens: number | null;
   outputTokens: number | null;
+  toolCalls: number;
 };
 
 const RECONNECT_DELAY_MS = 1500;
@@ -39,6 +50,16 @@ export function useRain() {
     let stopped = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
+    // Every streamed update changes the assistant message at the end of the
+    // list: more text, a new tool card, or a finished tool card.
+    function updateLastAssistant(change: (message: Message) => Message) {
+      setMessages((prev) => {
+        const last = prev[prev.length - 1];
+        if (!last || last.role !== "assistant") return prev;
+        return [...prev.slice(0, -1), change(last)];
+      });
+    }
+
     function handle(event: ServerEvent) {
       switch (event.type) {
         case "state":
@@ -46,12 +67,44 @@ export function useRain() {
           break;
 
         case "token":
-          // Append to the assistant message at the end of the list.
-          setMessages((prev) => {
-            const last = prev[prev.length - 1];
-            if (!last || last.role !== "assistant") return prev;
-            return [...prev.slice(0, -1), { ...last, text: last.text + event.text }];
-          });
+          updateLastAssistant((message) => ({
+            ...message,
+            text: message.text + event.text,
+          }));
+          break;
+
+        case "tool_start":
+          // Add a "running" card to the assistant message being built.
+          updateLastAssistant((message) => ({
+            ...message,
+            tools: [
+              ...message.tools,
+              {
+                callId: event.call_id,
+                name: event.name,
+                status: "running",
+                summary: null,
+                durationMs: null,
+              },
+            ],
+          }));
+          break;
+
+        case "tool_result":
+          // Find that card by its call id and fill in how it went.
+          updateLastAssistant((message) => ({
+            ...message,
+            tools: message.tools.map((tool) =>
+              tool.callId === event.call_id
+                ? {
+                    ...tool,
+                    status: event.ok ? "ok" : "failed",
+                    summary: event.summary,
+                    durationMs: event.duration_ms,
+                  }
+                : tool,
+            ),
+          }));
           break;
 
         case "metrics":
@@ -60,6 +113,7 @@ export function useRain() {
             totalMs: event.total_ms,
             inputTokens: event.input_tokens,
             outputTokens: event.output_tokens,
+            toolCalls: event.tool_calls,
           });
           break;
 
@@ -72,13 +126,15 @@ export function useRain() {
           // Drop the placeholder if the turn produced no text (e.g. an error).
           setMessages((prev) => {
             const last = prev[prev.length - 1];
-            return last?.role === "assistant" && last.text === ""
+            return last?.role === "assistant" &&
+              last.text === "" &&
+              last.tools.length === 0
               ? prev.slice(0, -1)
               : prev;
           });
           break;
 
-        // tool_start, tool_result and memory_hit arrive from Day 2 onward.
+        // memory_hit arrives on Day 4.
         default:
           break;
       }
@@ -136,10 +192,15 @@ export function useRain() {
       // will stream into.
       setMessages((prev) => [
         ...prev,
-        { id: crypto.randomUUID(), role: "user", text: trimmed },
-        { id: crypto.randomUUID(), role: "assistant", text: "" },
+        { id: crypto.randomUUID(), role: "user", text: trimmed, tools: [] },
+        { id: crypto.randomUUID(), role: "assistant", text: "", tools: [] },
       ]);
-      sendEvent({ type: "user_message", text: trimmed });
+      sendEvent({
+        type: "user_message",
+        text: trimmed,
+        // The browser knows the user's timezone; the server doesn't.
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      });
     },
     [busy, sendEvent],
   );

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from google import genai
 from google.genai import errors, types
@@ -30,20 +30,8 @@ client = genai.Client(
     ),
 )
 
-SYSTEM_INSTRUCTION = """You are Rain, a personal AI assistant.
-
-You speak with the user by voice, so:
-- Keep replies short and conversational. Two or three sentences unless asked
-  for more.
-- Write the way people talk. No bullet points, headings or markdown.
-- Expand things that are awkward to hear: say "3 p.m." not "15:00".
-- If you don't know something, say so plainly.
-"""
-
 # If the model hasn't produced its first chunk in this long, give up on it.
-# Without a limit, the SDK's built-in retries can leave a turn hanging for
-# minutes when a model is overloaded.
-FIRST_CHUNK_TIMEOUT_S = 12
+FIRST_CHUNK_TIMEOUT_S = 5
 
 # HTTP statuses that mean "this model can't serve you right now" rather than
 # "your request is wrong": rate limited, server error, overloaded.
@@ -52,12 +40,18 @@ RETRYABLE_STATUS = {429, 500, 503}
 
 @dataclass
 class Chunk:
-    """One piece of a streamed reply.
+    """One piece of a streamed model response.
 
-    `text` is empty on the final chunk, which carries the token counts.
+    While the model is talking, chunks carry `text`. The last chunk of every
+    response has `final=True` and carries everything needed to continue the
+    conversation: the complete response `parts`, any tools the model asked
+    for, and the token counts.
     """
 
     text: str = ""
+    final: bool = False
+    parts: list[types.Part] = field(default_factory=list)
+    function_calls: list[types.FunctionCall] = field(default_factory=list)
     input_tokens: int | None = None
     output_tokens: int | None = None
 
@@ -79,16 +73,25 @@ def _models_to_try() -> list[str]:
     return models
 
 
-async def _stream_one(model: str, history: list[types.Content]) -> AsyncIterator[Chunk]:
-    """Stream a reply from one specific model."""
+async def _stream_one(
+    model: str,
+    history: list[types.Content],
+    system_instruction: str,
+    tools: list[types.Tool] | None,
+) -> AsyncIterator[Chunk]:
+    """Stream one response from one specific model."""
     config = types.GenerateContentConfig(
-        system_instruction=SYSTEM_INSTRUCTION,
+        system_instruction=system_instruction,
         temperature=0.7,
-        max_output_tokens=800,
+        max_output_tokens=2048,
+        tools=tools or None,
+        # We run tools ourselves (see agent.py) so every call can be shown
+        # in the interface, timed and checked. The SDK must not run them.
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
     )
 
     # The timeout covers connecting and waiting for the first chunk only.
-    # Once text is flowing, a long answer is allowed to take its time.
+    # Once the response is flowing, a long answer may take its time.
     async with asyncio.timeout(FIRST_CHUNK_TIMEOUT_S):
         stream = await client.aio.models.generate_content_stream(
             model=model,
@@ -98,33 +101,47 @@ async def _stream_one(model: str, history: list[types.Content]) -> AsyncIterator
         iterator = stream.__aiter__()
         first = await anext(iterator, None)
 
-    usage = Chunk()
-
     async def responses():
         if first is not None:
             yield first
         async for response in iterator:
             yield response
 
+    final = Chunk(final=True)
+
     async for response in responses():
-        if response.text:
-            yield Chunk(text=response.text)
+        candidates = response.candidates or []
+        content = candidates[0].content if candidates else None
 
-        # Usage metadata arrives on the later chunks; keep the newest values.
+        for part in (content.parts if content and content.parts else []):
+            # Keep every part exactly as the model sent it. Newer Gemini
+            # models attach a hidden "thought signature" to tool-call parts
+            # and reject the follow-up request if it is missing.
+            final.parts.append(part)
+
+            if part.function_call:
+                final.function_calls.append(part.function_call)
+            elif part.text and not part.thought:
+                yield Chunk(text=part.text)
+
+        # Usage numbers arrive on the later chunks; keep the newest values.
         if response.usage_metadata:
-            usage = Chunk(
-                input_tokens=response.usage_metadata.prompt_token_count,
-                output_tokens=response.usage_metadata.candidates_token_count,
-            )
+            final.input_tokens = response.usage_metadata.prompt_token_count
+            final.output_tokens = response.usage_metadata.candidates_token_count
 
-    yield usage
+    yield final
 
 
-async def stream_reply(history: list[types.Content]) -> AsyncIterator[Chunk]:
-    """Stream Gemini's reply to the conversation so far.
+async def stream_reply(
+    history: list[types.Content],
+    system_instruction: str,
+    tools: list[types.Tool] | None = None,
+) -> AsyncIterator[Chunk]:
+    """Stream one model response to the conversation so far.
 
-    `history` must end with a user turn. Yields text chunks as they arrive,
-    then one final chunk carrying usage numbers.
+    Yields text chunks as they arrive, then exactly one chunk with
+    `final=True`. If that final chunk lists function calls, the model is
+    asking for tools and expects their results before it continues.
 
     If the primary model is overloaded, rate limited or too slow to start,
     the same request is retried on the fallback model. Falling back is only
@@ -138,7 +155,7 @@ async def stream_reply(history: list[types.Content]) -> AsyncIterator[Chunk]:
         sent_text = False
 
         try:
-            async for chunk in _stream_one(model, history):
+            async for chunk in _stream_one(model, history, system_instruction, tools):
                 if chunk.text:
                     sent_text = True
                 yield chunk

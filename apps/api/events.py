@@ -27,6 +27,9 @@ class ClientUserMessage(BaseModel):
 
     type: Literal["user_message"] = "user_message"
     text: str
+    # The browser's IANA timezone (e.g. "Asia/Kolkata"), so "today" and
+    # "3 p.m." mean what the user expects.
+    timezone: str | None = None
 
 
 class ClientInterrupt(BaseModel):
@@ -100,6 +103,7 @@ class MetricsEvent(ServerEvent):
     total_ms: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    tool_calls: int = 0
 
 
 class ErrorEvent(ServerEvent):

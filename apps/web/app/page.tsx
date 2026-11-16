@@ -15,6 +15,13 @@ const STATE_LABEL: Record<string, string> = {
   speaking: "Speaking",
 };
 
+// Friendly names for the tool cards.
+const TOOL_LABEL: Record<string, string> = {
+  get_weather: "Weather",
+  save_note: "Save note",
+  list_notes: "Notes",
+};
+
 export default function Home() {
   // undefined = still checking, null = signed out
   const [me, setMe] = useState<Me | null | undefined>(undefined);
@@ -128,17 +135,46 @@ export default function Home() {
           {messages.map((m) => (
             <div
               key={m.id}
-              className={m.role === "user" ? "flex justify-end" : "flex justify-start"}
+              className={
+                m.role === "user"
+                  ? "flex flex-col items-end gap-1.5"
+                  : "flex flex-col items-start gap-1.5"
+              }
             >
-              <div
-                className={`max-w-[80%] rounded-2xl px-4 py-2 text-sm leading-relaxed whitespace-pre-wrap ${
-                  m.role === "user"
-                    ? "bg-cyan-500/15 text-cyan-50"
-                    : "bg-neutral-900 text-neutral-200"
-                }`}
-              >
-                {m.text || <span className="text-neutral-500">…</span>}
-              </div>
+              {/* Tool cards: one per tool call, updated live. */}
+              {m.tools.map((tool) => (
+                <div
+                  key={tool.callId}
+                  className="flex items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-900/50 px-3 py-1.5 text-xs font-mono text-neutral-400"
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      tool.status === "running"
+                        ? "bg-cyan-400 animate-pulse"
+                        : tool.status === "ok"
+                          ? "bg-emerald-500"
+                          : "bg-red-500"
+                    }`}
+                  />
+                  <span className="text-neutral-300">{TOOL_LABEL[tool.name] ?? tool.name}</span>
+                  {tool.summary && <span>· {tool.summary}</span>}
+                  {tool.durationMs !== null && (
+                    <span className="text-neutral-600">{tool.durationMs} ms</span>
+                  )}
+                </div>
+              ))}
+
+              {(m.text || m.tools.length === 0) && (
+                <div
+                  className={`max-w-[80%] rounded-2xl px-4 py-2 text-sm leading-relaxed whitespace-pre-wrap ${
+                    m.role === "user"
+                      ? "bg-cyan-500/15 text-cyan-50"
+                      : "bg-neutral-900 text-neutral-200"
+                  }`}
+                >
+                  {m.text || <span className="text-neutral-500">…</span>}
+                </div>
+              )}
             </div>
           ))}
 
@@ -180,6 +216,7 @@ export default function Home() {
           <p className="mx-auto max-w-2xl mt-2 text-xs font-mono text-neutral-500">
             first token {metrics.ttftMs ?? "–"} ms · total {metrics.totalMs ?? "–"} ms · tokens{" "}
             {metrics.inputTokens ?? "–"} in / {metrics.outputTokens ?? "–"} out
+            {metrics.toolCalls > 0 && ` · ${metrics.toolCalls} tool ${metrics.toolCalls === 1 ? "call" : "calls"}`}
           </p>
         )}
       </footer>

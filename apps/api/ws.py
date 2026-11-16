@@ -3,6 +3,9 @@
 One connection per browser tab. The browser sends a ClientEvent; the server
 replies with a stream of ServerEvents until it sends DoneEvent.
 
+This file is only the transport: it reads messages, starts and cancels
+turns, and keeps the conversation history. The thinking happens in agent.py.
+
 Conversation history is held in memory per connection for now. It moves to
 Postgres on Day 4, when memory is added.
 """
@@ -10,14 +13,16 @@ Postgres on Day 4, when memory is added.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-import time
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from google.genai import types
 from pydantic import TypeAdapter, ValidationError
 
+import agent
 import llm
+from db import SessionLocal
 from events import (
     ClientEvent,
     ClientUserMessage,
@@ -26,17 +31,15 @@ from events import (
     MetricsEvent,
     ServerEventUnion,
     StateEvent,
-    TokenEvent,
 )
+from models import User
+from tools.base import ToolContext
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # Parses raw JSON into whichever ClientEvent subclass matches its "type".
 client_event_adapter: TypeAdapter[ClientEvent] = TypeAdapter(ClientEvent)
-
-# Keep the last N turns so the prompt doesn't grow without bound.
-MAX_HISTORY_TURNS = 20
 
 
 async def send_event(ws: WebSocket, event: ServerEventUnion) -> None:
@@ -48,63 +51,89 @@ async def handle_user_message(
     ws: WebSocket,
     message: ClientUserMessage,
     history: list[types.Content],
+    user_id: str | None,
+    user_name: str | None,
 ) -> None:
     """Produce one assistant turn and stream it to the browser."""
-    started = time.perf_counter()
-    ttft_ms: int | None = None
-    spoke = False
-    reply_parts: list[str] = []
 
+    async def emit(event: ServerEventUnion) -> None:
+        await send_event(ws, event)
+
+    ctx = ToolContext(user_id=user_id, timezone=message.timezone or "UTC")
+    turn = agent.Turn()
+
+    # Remember where this turn starts. If it fails or is interrupted halfway,
+    # everything added after this point is removed, so history never keeps a
+    # tool request without its result (the API rejects that).
+    checkpoint = len(history)
     history.append(llm.user_turn(message.text))
 
-    await send_event(ws, StateEvent(state="thinking"))
+    await emit(StateEvent(state="thinking"))
 
     try:
-        async for chunk in llm.stream_reply(history):
-            if chunk.text:
-                if ttft_ms is None:
-                    ttft_ms = int((time.perf_counter() - started) * 1000)
-                if not spoke:
-                    await send_event(ws, StateEvent(state="speaking"))
-                    spoke = True
-                reply_parts.append(chunk.text)
-                await send_event(ws, TokenEvent(text=chunk.text))
-            else:
-                await send_event(
-                    ws,
-                    MetricsEvent(
-                        ttft_ms=ttft_ms,
-                        total_ms=int((time.perf_counter() - started) * 1000),
-                        input_tokens=chunk.input_tokens,
-                        output_tokens=chunk.output_tokens,
-                    ),
-                )
+        await agent.run_turn(history, ctx, user_name, emit, turn)
 
     except asyncio.CancelledError:
-        # User interrupted. Keep whatever was said so the model knows what it
-        # had already committed to, then let the cancellation propagate.
-        if reply_parts:
-            history.append(llm.model_turn("".join(reply_parts)))
+        # User interrupted. Keep the question and whatever was said out loud,
+        # so the model knows what it had already committed to.
+        del history[checkpoint:]
+        history.append(llm.user_turn(message.text))
+        if turn.text.strip():
+            history.append(llm.model_turn(turn.text))
         raise
 
     except Exception:
-        logger.exception("LLM call failed")
-        history.pop()  # don't keep a user turn that got no reply
-        await send_event(ws, ErrorEvent(message="Something went wrong. Try again."))
-        await send_event(ws, StateEvent(state="idle"))
-        await send_event(ws, DoneEvent())
+        logger.exception("Turn failed")
+        del history[checkpoint:]
+        await emit(ErrorEvent(message="Something went wrong. Try again."))
+        await emit(StateEvent(state="idle"))
+        await emit(DoneEvent())
         return
 
-    history.append(llm.model_turn("".join(reply_parts)))
-    del history[:-MAX_HISTORY_TURNS]
+    agent.trim_history(history)
 
-    await send_event(ws, StateEvent(state="idle"))
-    await send_event(ws, DoneEvent())
+    await emit(
+        MetricsEvent(
+            ttft_ms=turn.ttft_ms,
+            total_ms=turn.elapsed_ms,
+            input_tokens=turn.input_tokens,
+            output_tokens=turn.output_tokens,
+            tool_calls=turn.tool_calls,
+        )
+    )
+    await emit(StateEvent(state="idle"))
+    await emit(DoneEvent())
+
+
+async def _identify(ws: WebSocket) -> tuple[str | None, str | None]:
+    """Who is on the other end of this socket?
+
+    The WebSocket handshake carries the same signed session cookie as normal
+    requests, so sign-in state is read the same way as in auth.py.
+    """
+    user_id = ws.session.get("user_id")
+    if not user_id:
+        return None, None
+
+    async with SessionLocal() as session:
+        user = await session.get(User, user_id)
+
+    if user is None:
+        return None, None
+    return user.id, user.name
 
 
 @router.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
+
+    try:
+        user_id, user_name = await _identify(ws)
+    except Exception:
+        # Database hiccup: carry on signed out rather than refusing to talk.
+        logger.exception("Could not look up the signed-in user")
+        user_id, user_name = None, None
+
     await send_event(ws, StateEvent(state="idle"))
 
     history: list[types.Content] = []
@@ -126,6 +155,10 @@ async def websocket_endpoint(ws: WebSocket) -> None:
             if event.type == "interrupt":
                 if current_turn and not current_turn.done():
                     current_turn.cancel()
+                    # Wait for the cancelled turn to finish tidying history
+                    # before accepting the next message.
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await current_turn
                     await send_event(ws, StateEvent(state="idle"))
                     await send_event(ws, DoneEvent())
                 continue
@@ -137,7 +170,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                     await send_event(ws, ErrorEvent(message="Turn already in progress"))
                     continue
                 current_turn = asyncio.create_task(
-                    handle_user_message(ws, event, history)
+                    handle_user_message(ws, event, history, user_id, user_name)
                 )
 
     except WebSocketDisconnect:
