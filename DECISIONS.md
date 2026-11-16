@@ -108,3 +108,19 @@ chosen over. Newest entries at the bottom of each section.
 | 2026-11-16 | Weather from Open-Meteo | Free, no API key, includes place-name lookup | OpenWeatherMap, which needs a key |
 | 2026-11-16 | Notes stored in Rain's own Postgres table, per user | Works without any extra Google permission; searchable by meaning on Day 4 | Google Keep, which has no public API for personal accounts |
 | 2026-11-16 | Tools run one after another, not in parallel | Simpler to follow and to show in the interface; calls are short | `asyncio.gather` for parallel calls |
+
+## Google Calendar and Gmail
+
+| Date | Decision | Why | Alternative considered |
+|---|---|---|---|
+| 2026-11-16 | Incremental authorisation: Calendar and Gmail are requested by a separate "Connect" button, with `include_granted_scopes` | The first sign-in stays a simple identity prompt; bigger permissions are asked for when the user wants the feature | Requesting every scope at first sign-in |
+| 2026-11-16 | Narrowest scopes that do the job: `calendar.events` and `gmail.readonly` | Rain can't send, delete or change email, or touch calendar settings | Full `calendar` and `gmail.modify` access |
+| 2026-11-16 | Access tokens refreshed on demand, 60 seconds before expiry, with one retry on a 401 | Tokens last about an hour; refreshing early avoids one expiring mid-request, and the retry covers tokens revoked early | A background job refreshing every token on a timer |
+| 2026-11-16 | Granted scopes checked before each Google call | Users can untick permissions on the consent screen; a clear "connect it first" message beats a 403 | Calling Google and interpreting the failure |
+| 2026-11-16 | All Google calls go through one function, `google_request()` | Permission check, token refresh and error wording live in one place | Each tool handling tokens itself |
+| 2026-11-16 | Google's REST API called directly with httpx | Async, no extra dependency, and every request is visible in the code | `google-api-python-client`, which is synchronous and hides the HTTP |
+| 2026-11-16 | Calendar events are created with no attendees and `sendUpdates=none` | Creating an event can never email anyone, so it's safe without a confirmation step | Supporting invitations, which would need user confirmation first |
+| 2026-11-16 | Times with no timezone are read as the user's local time | "3 p.m." means 3 p.m. where the user is | Assuming UTC |
+| 2026-11-16 | Email bodies capped at 6,000 characters; plain text preferred over HTML | One long email can't flood the model's context or the token budget | Passing whole emails through |
+| 2026-11-16 | Message IDs validated against a strict pattern before use in a URL | The ID comes from the model, so it's checked before being placed in a request path | Trusting the model's argument |
+| 2026-11-16 | Scope names kept in `scopes.py`, a module with no imports | Sign-in code and tools both need them; a shared leaf module avoids a circular import | Defining them in `auth.py` and importing that from the tools |

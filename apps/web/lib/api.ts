@@ -35,3 +35,18 @@ export async function logout(): Promise<void> {
 // Sign-in is a full-page navigation, not a fetch: the user has to actually
 // see Google's consent screen.
 export const LOGIN_URL = `${API_URL}/auth/google/login`;
+
+// ---- Calendar and Gmail access ------------------------------------------------
+
+// Same sign-in route, but also asks Google for Calendar and Gmail permission.
+export const CONNECT_URL = `${API_URL}/auth/google/login?connect=true`;
+
+// Must match apps/api/scopes.py.
+const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events";
+const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+
+// Has this user granted both? Google lets people untick permissions on the
+// consent screen, so check what was actually granted, not what was asked for.
+export function hasGoogleAccess(me: Me): boolean {
+  return me.scopes.includes(CALENDAR_SCOPE) && me.scopes.includes(GMAIL_READ_SCOPE);
+}

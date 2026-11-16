@@ -5,7 +5,14 @@
 // built on the same useRain() hook.
 
 import { useEffect, useRef, useState } from "react";
-import { fetchMe, LOGIN_URL, logout, type Me } from "@/lib/api";
+import {
+  CONNECT_URL,
+  fetchMe,
+  hasGoogleAccess,
+  LOGIN_URL,
+  logout,
+  type Me,
+} from "@/lib/api";
 import { useRain } from "@/lib/useRain";
 
 const STATE_LABEL: Record<string, string> = {
@@ -20,6 +27,10 @@ const TOOL_LABEL: Record<string, string> = {
   get_weather: "Weather",
   save_note: "Save note",
   list_notes: "Notes",
+  calendar_list_events: "Calendar",
+  calendar_create_event: "Add event",
+  gmail_search: "Gmail",
+  gmail_read: "Read email",
 };
 
 export default function Home() {
@@ -89,6 +100,14 @@ export default function Home() {
 
         {me === undefined ? null : me ? (
           <div className="flex items-center gap-3">
+            {!hasGoogleAccess(me) && (
+              <a
+                href={CONNECT_URL}
+                className="text-xs rounded-md border border-cyan-500/40 text-cyan-300 px-2.5 py-1 hover:bg-cyan-500/10"
+              >
+                Connect Calendar &amp; Gmail
+              </a>
+            )}
             {me.picture && (
               // Plain <img>: next/image would need Google's host allow-listed.
               // eslint-disable-next-line @next/next/no-img-element

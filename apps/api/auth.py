@@ -32,14 +32,10 @@ import crypto
 from config import settings
 from db import get_session
 from models import GoogleCredential, User
+from scopes import BASE_SCOPES, CONNECT_SCOPES
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
-
-# Day 1 asks only for identity. Gmail, Calendar and Drive scopes are added
-# incrementally on Day 2, when the tools that need them exist — requesting
-# everything up front makes the consent screen alarming for no benefit.
-BASE_SCOPES = "openid email profile"
 
 oauth = OAuth()
 oauth.register(
@@ -54,11 +50,20 @@ oauth.register(
 
 
 @router.get("/google/login")
-async def google_login(request: Request):
-    """Send the user to Google's consent screen."""
+async def google_login(request: Request, connect: bool = False):
+    """Send the user to Google's consent screen.
+
+    Plain sign-in asks only for identity. With `?connect=true` it also asks
+    for Calendar and Gmail. Asking for everything on the first visit makes the
+    consent screen alarming, so the bigger permissions wait until the user
+    chooses to connect them ("incremental authorisation").
+    """
     return await oauth.google.authorize_redirect(
         request,
         settings.google_redirect_uri,
+        scope=CONNECT_SCOPES if connect else BASE_SCOPES,
+        # Keep permissions granted on earlier visits instead of replacing them.
+        include_granted_scopes="true",
         # Ask for a refresh token so Rain can act later without the user
         # being present. Google only issues one with both of these.
         access_type="offline",

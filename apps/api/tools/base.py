@@ -8,7 +8,7 @@ parameters) and backed by an async Python function that does the work.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 
@@ -54,5 +54,3 @@ class Tool:
     handler: ToolHandler
     # True when the tool reads or writes a specific person's data.
     requires_user: bool = False
-    # Google permissions needed. Empty for tools that don't touch Google.
-    required_scopes: list[str] = field(default_factory=list)

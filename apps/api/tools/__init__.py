@@ -21,12 +21,12 @@ from typing import Any
 from google.genai import types
 
 from events import ServerEventUnion, ToolResultEvent, ToolStartEvent
-from tools import notes, weather
+from tools import gcal, gmail, notes, weather
 from tools.base import Tool, ToolContext, ToolError, ToolResult
 
 logger = logging.getLogger(__name__)
 
-ALL_TOOLS: list[Tool] = [*weather.TOOLS, *notes.TOOLS]
+ALL_TOOLS: list[Tool] = [*weather.TOOLS, *notes.TOOLS, *gcal.TOOLS, *gmail.TOOLS]
 REGISTRY: dict[str, Tool] = {tool.name: tool for tool in ALL_TOOLS}
 
 # No single tool may hold up a spoken conversation for longer than this.
