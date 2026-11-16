@@ -49,8 +49,9 @@ export class AudioEngine {
     this.ensure();
   }
 
-  // Open the microphone only to measure loudness for the orb. Speech
-  // recognition captures its own audio separately.
+  // Open the microphone. Echo cancellation removes Rain's own voice (coming
+  // out of the speakers) from what the microphone picks up, which is what
+  // makes it possible to keep listening while Rain talks.
   async startMic(): Promise<void> {
     if (this.micStream) return;
     const context = this.ensure();
@@ -62,6 +63,11 @@ export class AudioEngine {
     this.micAnalyser.fftSize = 1024;
     // Connected to the analyser only, never to the speakers.
     this.micSource.connect(this.micAnalyser);
+  }
+
+  // The live microphone stream, for sending to speech recognition.
+  get stream(): MediaStream | null {
+    return this.micStream;
   }
 
   stopMic(): void {

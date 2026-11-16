@@ -7,6 +7,9 @@ export const API_URL =
 // Same host, but the ws:// scheme. https -> wss in production.
 export const WS_URL = API_URL.replace(/^http/, "ws") + "/ws";
 
+// Speech recognition: microphone audio goes up, transcripts come back.
+export const STT_URL = API_URL.replace(/^http/, "ws") + "/stt";
+
 export type Me = {
   id: string;
   email: string;

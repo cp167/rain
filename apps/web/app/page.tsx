@@ -86,7 +86,7 @@ export default function Home() {
   const { connected, state, messages, busy, metrics, error, send, interrupt } =
     useRain({ onEvent: (event) => voiceEventRef.current?.(event) });
 
-  const voice = useVoice({ busy, onTranscript: send });
+  const voice = useVoice({ busy, onTranscript: send, onInterrupt: interrupt });
 
   useEffect(() => {
     voiceEventRef.current = voice.handleEvent;
@@ -154,13 +154,13 @@ export default function Home() {
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
 
   const orbHint = !voice.supported
-    ? "Voice needs Chrome or Edge. Use Chat instead."
+    ? "This browser can't record audio. Use Chat instead."
     : !connected
       ? "Connecting…"
       : !voice.voiceOn
         ? "Tap the orb to talk"
         : busy || voice.speaking
-          ? "Tap to interrupt"
+          ? "Just talk, or tap, to interrupt"
           : "Listening. Tap to turn voice off";
 
   return (

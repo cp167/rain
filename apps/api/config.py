@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     deepgram_api_key: str = ""
     # Which Deepgram voice Rain speaks with.
     tts_voice: str = "aura-2-thalia-en"
+    # Deepgram speech recognition model and the accent it should expect.
+    stt_model: str = "nova-3"
+    stt_language: str = "en-IN"
 
     # --- Database -----------------------------------------------------------
     # Neon Postgres. Must use the postgresql+asyncpg:// scheme so SQLAlchemy

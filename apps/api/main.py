@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 import auth
+import stt
 import tts
 import ws
 from config import settings
@@ -52,6 +53,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(tts.router)
+app.include_router(stt.router)
 app.include_router(ws.router)
 
 
