@@ -111,6 +111,29 @@ class ErrorEvent(ServerEvent):
     message: str
 
 
+class TodoItem(BaseModel):
+    id: str
+    text: str
+    done: bool
+
+
+class PanelEvent(ServerEvent):
+    """Show or close an on-screen panel.
+
+    action "show" opens a panel (or replaces the one showing); "close"
+    dismisses it. Panels stay up until closed, by the user saying so or
+    clicking the close button. `highlight_id` marks the item that just
+    changed, so the interface can animate it.
+    """
+
+    type: Literal["panel"] = "panel"
+    action: Literal["show", "close"]
+    kind: Literal["todos"] | None = None
+    title: str | None = None
+    items: list[TodoItem] = Field(default_factory=list)
+    highlight_id: str | None = None
+
+
 class DoneEvent(ServerEvent):
     """The turn is finished; the frontend can re-enable input."""
 
@@ -119,6 +142,7 @@ class DoneEvent(ServerEvent):
 
 ServerEventUnion = Union[
     StateEvent,
+    PanelEvent,
     TokenEvent,
     ToolStartEvent,
     ToolResultEvent,

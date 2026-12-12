@@ -7,6 +7,9 @@ export const API_URL =
 // Same host, but the ws:// scheme. https -> wss in production.
 export const WS_URL = API_URL.replace(/^http/, "ws") + "/ws";
 
+// Second-stage wake word check (see apps/api/wake.py).
+export const WAKE_VERIFY_URL = `${API_URL}/wake/verify`;
+
 // Speech recognition: microphone audio goes up, transcripts come back.
 export const STT_URL = API_URL.replace(/^http/, "ws") + "/stt";
 
@@ -16,6 +19,7 @@ export type Me = {
   name: string | null;
   picture: string | null;
   scopes: string[];
+  icloud: boolean; // iCloud Calendar connected
 };
 
 // `credentials: "include"` makes the browser send the session cookie set by
@@ -26,6 +30,27 @@ export async function fetchMe(): Promise<Me | null> {
   if (res.status === 401) return null;
   if (!res.ok) throw new Error(`/auth/me failed: ${res.status}`);
   return res.json();
+}
+
+// Connect iCloud Calendar with an Apple ID and an app-specific password.
+// Returns the calendar names found, or throws with a message to show.
+export async function connectICloud(appleId: string, appPassword: string): Promise<string[]> {
+  const res = await fetch(`${API_URL}/icloud/connect`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ apple_id: appleId, app_password: appPassword }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = typeof body.detail === "string" ? body.detail : "Check the Apple ID and password.";
+    throw new Error(detail);
+  }
+  return body.calendars ?? [];
+}
+
+export async function disconnectICloud(): Promise<void> {
+  await fetch(`${API_URL}/icloud/connect`, { method: "DELETE", credentials: "include" });
 }
 
 export async function logout(): Promise<void> {

@@ -21,7 +21,7 @@ from typing import Any
 from google.genai import types
 
 from events import ServerEventUnion, ToolResultEvent, ToolStartEvent
-from tools import gcal, gdrive, gmail, notes, search, weather
+from tools import gcal, gdrive, gmail, notes, search, todos, weather
 from tools.base import Tool, ToolContext, ToolError, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -30,6 +30,7 @@ ALL_TOOLS: list[Tool] = [
     *weather.TOOLS,
     *search.TOOLS,
     *notes.TOOLS,
+    *todos.TOOLS,
     *gcal.TOOLS,
     *gmail.TOOLS,
     *gdrive.TOOLS,
@@ -42,16 +43,25 @@ TOOL_TIMEOUT_S = 15
 Emit = Callable[[ServerEventUnion], Awaitable[None]]
 
 
+def _declare(tool: Tool) -> types.FunctionDeclaration:
+    # A tool that takes no inputs (like close_panel) is declared with no
+    # parameters at all. Gemini can reject an object schema whose list of
+    # properties is empty, which would fail every request, not just that tool.
+    if not tool.parameters.get("properties"):
+        return types.FunctionDeclaration(name=tool.name, description=tool.description)
+    return types.FunctionDeclaration(
+        name=tool.name,
+        description=tool.description,
+        parameters_json_schema=tool.parameters,
+    )
+
+
 def declarations() -> list[types.Tool]:
     """Every tool, in the format Gemini expects."""
     return [
         types.Tool(
             function_declarations=[
-                types.FunctionDeclaration(
-                    name=tool.name,
-                    description=tool.description,
-                    parameters_json_schema=tool.parameters,
-                )
+                _declare(tool)
                 for tool in ALL_TOOLS
             ]
         )
@@ -74,6 +84,7 @@ async def execute(call: types.FunctionCall, ctx: ToolContext, emit: Emit) -> dic
     started = time.perf_counter()
 
     ok = False
+    panel = None
     try:
         tool = REGISTRY.get(name)
         if tool is None:
@@ -85,6 +96,7 @@ async def execute(call: types.FunctionCall, ctx: ToolContext, emit: Emit) -> dic
             tool.handler(ctx, args), timeout=TOOL_TIMEOUT_S
         )
         ok, summary, payload = True, result.summary, result.data
+        panel = result.panel
 
     except ToolError as exc:
         summary, payload = str(exc), {"error": str(exc)}
@@ -109,4 +121,6 @@ async def execute(call: types.FunctionCall, ctx: ToolContext, emit: Emit) -> dic
             duration_ms=int((time.perf_counter() - started) * 1000),
         )
     )
+    if panel is not None:
+        await emit(panel)
     return payload

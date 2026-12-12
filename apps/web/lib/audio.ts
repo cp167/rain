@@ -108,6 +108,34 @@ export class AudioEngine {
     this.current = null;
   }
 
+  // A short two-note sound: rising when Rain wakes, falling when it goes
+  // back to sleep. Built from plain sine waves, so no sound files are needed.
+  chime(kind: "wake" | "sleep"): void {
+    const context = this.ensure();
+    const notes = kind === "wake" ? [660, 990] : [660, 440];
+    const start = context.currentTime + 0.02;
+
+    notes.forEach((frequency, index) => {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const at = start + index * 0.11;
+
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      // Fade in and out quickly so the notes don't click.
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(0.18, at + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.16);
+
+      oscillator.connect(gain);
+      // Played straight to the speakers, not through the analyser, so the
+      // chime doesn't count as Rain "speaking".
+      gain.connect(context.destination);
+      oscillator.start(at);
+      oscillator.stop(at + 0.18);
+    });
+  }
+
   outputLevel(): number {
     return loudness(this.outputAnalyser, this.samples);
   }

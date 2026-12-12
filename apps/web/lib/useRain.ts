@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { WS_URL } from "./api";
-import type { AssistantState, ClientEvent, ServerEvent } from "./events";
+import type { AssistantState, ClientEvent, PanelEvent, ServerEvent } from "./events";
 
 // One tool call made while producing a reply, shown as a small card.
 export type ToolActivity = {
@@ -56,6 +56,8 @@ export function useRain({ onEvent }: Options = {}) {
   const [busy, setBusy] = useState(false); // a turn is in progress
   const [metrics, setMetrics] = useState<TurnMetrics | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The panel on screen right now (the to-do list), or null.
+  const [panel, setPanel] = useState<PanelEvent | null>(null);
 
   useEffect(() => {
     // Set on cleanup so a socket closing because we closed it doesn't
@@ -120,6 +122,10 @@ export function useRain({ onEvent }: Options = {}) {
                 : tool,
             ),
           }));
+          break;
+
+        case "panel":
+          setPanel(event.action === "show" ? event : null);
           break;
 
         case "metrics":
@@ -224,5 +230,19 @@ export function useRain({ onEvent }: Options = {}) {
     sendEvent({ type: "interrupt" });
   }, [sendEvent]);
 
-  return { connected, state, messages, busy, metrics, error, send, interrupt };
+  // Close the panel from the interface (its close button).
+  const closePanel = useCallback(() => setPanel(null), []);
+
+  return {
+    connected,
+    state,
+    messages,
+    busy,
+    metrics,
+    error,
+    panel,
+    send,
+    interrupt,
+    closePanel,
+  };
 }

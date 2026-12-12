@@ -17,6 +17,7 @@ import contextlib
 import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import TypeAdapter, ValidationError
 
@@ -82,10 +83,10 @@ async def handle_user_message(
             history.append(llm.model_turn(turn.text))
         raise
 
-    except Exception:
+    except Exception as exc:
         logger.exception("Turn failed")
         del history[checkpoint:]
-        await emit(ErrorEvent(message="Something went wrong. Try again."))
+        await emit(ErrorEvent(message=_explain(exc)))
         await emit(StateEvent(state="idle"))
         await emit(DoneEvent())
         return
@@ -103,6 +104,20 @@ async def handle_user_message(
     )
     await emit(StateEvent(state="idle"))
     await emit(DoneEvent())
+
+
+def _explain(exc: Exception) -> str:
+    """A short, specific message for the interface when a turn fails."""
+    if isinstance(exc, genai_errors.APIError):
+        if exc.code in (401, 403):
+            return "Gemini rejected the API key. Check GOOGLE_API_KEY in .env (see the server log)."
+        if exc.code == 404:
+            return "Gemini doesn't recognise the model name. Check GEMINI_MODEL in .env."
+        if exc.code == 429:
+            return "Gemini's rate limit was hit. Wait a minute and try again."
+    if isinstance(exc, TimeoutError):
+        return "Gemini took too long to answer. Try again."
+    return "Something went wrong. Try again."
 
 
 async def _identify(ws: WebSocket) -> tuple[str | None, str | None]:

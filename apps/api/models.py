@@ -1,15 +1,15 @@
 """Database tables.
 
-Day 1: users and their Google credentials. Memory, conversations and notes
-arrive on Day 4.
+Users and their Google and iCloud credentials, notes and to-dos. Memory and
+conversations arrive on Day 4.
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from db import Base
@@ -91,4 +91,47 @@ class Note(Base):
     text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+
+class ICloudAccount(Base):
+    """The user's iCloud login for reading and writing their iCloud Calendar.
+
+    Apple has no sign-in flow like Google's for calendars, so this is an
+    Apple ID plus an app-specific password the user creates at
+    account.apple.com. The password is stored encrypted (see crypto.py) and
+    can be revoked by the user from their Apple account at any time.
+    """
+
+    __tablename__ = "icloud_accounts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    apple_id: Mapped[str] = mapped_column(String(320))
+    app_password_enc: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class Todo(Base):
+    """One item on the user's to-do list (see tools/todos.py)."""
+
+    __tablename__ = "todos"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    text: Mapped[str] = mapped_column(Text)
+    # The day the task is for. Empty means "no particular day".
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    done: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )

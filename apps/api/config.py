@@ -43,11 +43,16 @@ class Settings(BaseSettings):
     # Free key from deepgram.com. Empty means the browser's built-in voice is
     # used instead.
     deepgram_api_key: str = ""
-    # Which Deepgram voice Rain speaks with.
-    tts_voice: str = "aura-2-thalia-en"
+    # Which Deepgram voice Rain speaks with. Flux voices look like
+    # "flux-sienna-en"; older Aura-2 voices like "aura-2-thalia-en".
+    tts_voice: str = "flux-sienna-en"
     # Deepgram speech recognition model and the accent it should expect.
     stt_model: str = "nova-3"
     stt_language: str = "en-IN"
+
+    # --- iCloud -------------------------------------------------------------
+    # Apple's CalDAV server. Only changed for testing against a local server.
+    icloud_caldav_url: str = "https://caldav.icloud.com/"
 
     # --- Database -----------------------------------------------------------
     # Neon Postgres. Must use the postgresql+asyncpg:// scheme so SQLAlchemy

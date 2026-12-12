@@ -31,7 +31,7 @@ from sqlalchemy.orm import selectinload
 import crypto
 from config import settings
 from db import get_session
-from models import GoogleCredential, User
+from models import GoogleCredential, ICloudAccount, User
 from scopes import BASE_SCOPES, CONNECT_SCOPES
 
 logger = logging.getLogger(__name__)
@@ -113,7 +113,15 @@ async def me(
         "name": user.name,
         "picture": user.picture,
         "scopes": credential.scopes.split() if credential else [],
+        "icloud": await _has_icloud(session, user.id),
     }
+
+
+async def _has_icloud(session: AsyncSession, user_id: str) -> bool:
+    result = await session.execute(
+        select(ICloudAccount.id).where(ICloudAccount.user_id == user_id)
+    )
+    return result.first() is not None
 
 
 @router.post("/logout")

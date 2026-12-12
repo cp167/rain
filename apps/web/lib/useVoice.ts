@@ -23,6 +23,11 @@ const SPEECH_LANG = "en-IN";
 // How long to keep listening with nothing said before switching voice off.
 const SILENCE_TIMEOUT_MS = 8000;
 
+// After waking by the wake phrase, the user has this long to start talking.
+// If they don't, Rain goes back to sleep without answering anything, so a
+// false wake can't turn into Rain replying to the room.
+const WAKE_WINDOW_MS = 4000;
+
 // How many words must be heard while Rain is talking before it counts as
 // an interruption. One stray word is more likely a cough or leftover echo.
 const BARGE_IN_MIN_WORDS = 2;
@@ -126,6 +131,8 @@ export function useVoice({ busy, onTranscript, onInterrupt }: Options) {
   // A finished utterance waiting for the current turn to be cancelled.
   const waitingTranscriptRef = useRef<string | null>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // True from a wake-phrase start until the user's first full sentence.
+  const wakeWindowRef = useRef(false);
 
   useEffect(() => {
     onTranscriptRef.current = onTranscript;
@@ -266,12 +273,14 @@ export function useVoice({ busy, onTranscript, onInterrupt }: Options) {
     // Update the ref straight away, so socket callbacks that fire before the
     // next render already see that voice is off.
     voiceOnRef.current = false;
+    wakeWindowRef.current = false;
     setVoiceOn(false);
   }, [stopSpeaking]);
 
   // Hand a finished utterance to the chat. If a turn is still being
   // cancelled, hold it until the chat is free (see the effect below).
   const deliver = useCallback((text: string) => {
+    wakeWindowRef.current = false; // the user has spoken: normal timing from now
     if (busyRef.current) waitingTranscriptRef.current = text;
     else onTranscriptRef.current(text);
   }, []);
@@ -382,10 +391,18 @@ export function useVoice({ busy, onTranscript, onInterrupt }: Options) {
 
   // If nothing is said for a while, switch voice off instead of leaving
   // the microphone open. Hearing anything restarts the countdown.
+  //
+  // Right after a wake-phrase start, the window is shorter and only words
+  // the user has started saying (interim text) hold it open.
   useEffect(() => {
     clearTimeout(silenceTimerRef.current);
     if (!listening) return;
-    silenceTimerRef.current = setTimeout(turnVoiceOff, SILENCE_TIMEOUT_MS);
+    const delay = wakeWindowRef.current && !interim ? WAKE_WINDOW_MS : SILENCE_TIMEOUT_MS;
+    silenceTimerRef.current = setTimeout(() => {
+      wakeWindowRef.current = false;
+      engine.chime("sleep"); // so going back to sleep is never silent
+      turnVoiceOff();
+    }, delay);
     return () => clearTimeout(silenceTimerRef.current);
   }, [listening, interim, turnVoiceOff]);
 
@@ -406,6 +423,17 @@ export function useVoice({ busy, onTranscript, onInterrupt }: Options) {
     setSpokenText("");
     setVoiceOn(true);
   }, [turnVoiceOff]);
+
+  // Start a conversation because the wake phrase was heard (rather than a
+  // tap). The chime says "I'm listening" out loud, so Rain never wakes
+  // without the user knowing, and it is the cue to start talking.
+  const startFromWake = useCallback(async () => {
+    if (voiceOnRef.current) return;
+    engine.unlock();
+    engine.chime("wake");
+    wakeWindowRef.current = true;
+    await toggleVoice();
+  }, [toggleVoice]);
 
   // Release the microphone if the page is closed with voice still on.
   useEffect(() => {
@@ -433,6 +461,7 @@ export function useVoice({ busy, onTranscript, onInterrupt }: Options) {
     spokenText,
     voiceError,
     toggleVoice,
+    startFromWake,
     stopSpeaking,
     handleEvent,
     getLevel,

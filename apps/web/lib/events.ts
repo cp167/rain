@@ -51,6 +51,18 @@ export type MetricsEvent = Base & {
   tool_calls: number;
 };
 
+export type TodoItem = { id: string; text: string; done: boolean };
+
+// Show or close an on-screen panel (currently: the to-do list).
+export type PanelEvent = Base & {
+  type: "panel";
+  action: "show" | "close";
+  kind: "todos" | null;
+  title: string | null;
+  items: TodoItem[];
+  highlight_id: string | null;
+};
+
 export type ErrorEvent = Base & { type: "error"; message: string };
 export type DoneEvent = Base & { type: "done" };
 
@@ -64,4 +76,5 @@ export type ServerEvent =
   | MemoryHitEvent
   | MetricsEvent
   | ErrorEvent
+  | PanelEvent
   | DoneEvent;

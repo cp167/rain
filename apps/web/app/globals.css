@@ -24,3 +24,61 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* ---- Rain panels ---------------------------------------------------- */
+
+/* Panel slides in from the right. */
+@keyframes rain-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes rain-panel-out {
+  to {
+    opacity: 0;
+    transform: translateX(24px) scale(0.98);
+  }
+}
+
+/* The item that just changed: grows in with a cyan glow that fades. */
+@keyframes rain-item-new {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px);
+    background: rgba(34, 211, 238, 0.28);
+  }
+  35% {
+    opacity: 1;
+    transform: translateY(0);
+    background: rgba(34, 211, 238, 0.22);
+  }
+  100% {
+    background: rgba(34, 211, 238, 0);
+  }
+}
+
+.rain-panel-in {
+  animation: rain-panel-in 260ms ease-out both;
+}
+
+.rain-panel-out {
+  animation: rain-panel-out 220ms ease-in both;
+}
+
+.rain-item-new {
+  animation: rain-item-new 1.6s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rain-panel-in,
+  .rain-panel-out,
+  .rain-item-new {
+    animation-duration: 1ms;
+  }
+}

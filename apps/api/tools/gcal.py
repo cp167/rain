@@ -1,14 +1,21 @@
-"""Google Calendar: read the user's schedule and add events to it."""
+"""Calendars: the user's Google Calendar and, if connected, their iCloud
+Calendar. Reading checks both and merges the results; adding goes to one.
+"""
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import icloud
 from scopes import CALENDAR_SCOPE
 from tools.base import Tool, ToolContext, ToolError, ToolResult
 from tools.google_client import google_request
+
+logger = logging.getLogger(__name__)
 
 EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 
@@ -47,19 +54,22 @@ def _when(point: dict[str, Any]) -> str:
     return point.get("dateTime") or point.get("date") or ""
 
 
-async def list_events(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+def _time_range(ctx: ToolContext, args: dict[str, Any]) -> tuple[datetime, datetime]:
     start, _ = _parse_time(args.get("start"), ctx, "start")
-
     if args.get("end"):
         end, end_had_time = _parse_time(args.get("end"), ctx, "end")
         if not end_had_time:
             end += timedelta(days=1)  # a bare end date means "through that day"
     else:
         end = start + timedelta(days=1)
-
     if end <= start:
         raise ToolError("'end' must be after 'start'.")
+    return start, end
 
+
+async def _google_events(
+    ctx: ToolContext, start: datetime, end: datetime, query: str
+) -> list[dict[str, Any]]:
     params: dict[str, Any] = {
         "timeMin": start.isoformat(),
         "timeMax": end.isoformat(),
@@ -68,29 +78,65 @@ async def list_events(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         "maxResults": 25,
         "timeZone": ctx.timezone,
     }
-    if query := str(args.get("query", "")).strip():
+    if query:
         params["q"] = query
 
     body = await google_request(ctx, "GET", EVENTS_URL, scope=CALENDAR_SCOPE, params=params)
-
-    events = [
+    return [
         {
-            "event_id": item.get("id"),
             "title": item.get("summary", "(no title)"),
             "start": _when(item.get("start", {})),
             "end": _when(item.get("end", {})),
             "all_day": "date" in item.get("start", {}),
             "location": item.get("location"),
             "description": (item.get("description") or "")[:300] or None,
+            "calendar": "Google",
         }
         for item in body.get("items", [])
     ]
 
+
+async def list_events(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    start, end = _time_range(ctx, args)
+    query = str(args.get("query", "")).strip()
+
+    try:
+        icloud_login = await icloud.get_login(ctx.user_id)
+    except icloud.ICloudError as exc:
+        raise ToolError(str(exc)) from None
+
+    # Ask Google and iCloud at the same time.
+    sources: dict[str, Any] = {"Google": _google_events(ctx, start, end, query)}
+    if icloud_login is not None:
+        sources["iCloud"] = icloud.list_events(
+            ctx.user_id, icloud_login, start, end, _zone(ctx), query
+        )
+    results = await asyncio.gather(*sources.values(), return_exceptions=True)
+
+    events: list[dict[str, Any]] = []
+    problems: dict[str, str] = {}
+    for source, result in zip(sources, results):
+        if isinstance(result, (ToolError, icloud.ICloudError)):
+            problems[source] = str(result)
+        elif isinstance(result, BaseException):
+            logger.warning("%s calendar failed: %s", source, result)
+            problems[source] = f"{source} Calendar couldn't be reached."
+        else:
+            events.extend(result)
+
+    if problems and not events and len(problems) == len(sources):
+        # Every calendar failed: report it as a failure.
+        raise ToolError(" ".join(problems.values()))
+
+    events.sort(key=lambda e: e["start"])
+    data: dict[str, Any] = {"count": len(events), "events": events}
+    if problems:
+        # Partly worked: say which calendar couldn't be checked.
+        data["could_not_check"] = problems
+
     noun = "event" if len(events) == 1 else "events"
-    return ToolResult(
-        data={"count": len(events), "events": events},
-        summary=f"{len(events)} {noun}",
-    )
+    checked = " + ".join(s for s in sources if s not in problems) or "none"
+    return ToolResult(data=data, summary=f"{len(events)} {noun} ({checked})")
 
 
 async def create_event(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
@@ -109,14 +155,51 @@ async def create_event(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     if end <= start:
         raise ToolError("'end' must be after 'start'.")
 
+    description = str(args.get("description", "")).strip()
+    location = str(args.get("location", "")).strip()
+
+    # Which calendar? The one the user named; otherwise iCloud if it's
+    # connected (the user's chosen main calendar), otherwise Google.
+    try:
+        icloud_login = await icloud.get_login(ctx.user_id)
+    except icloud.ICloudError as exc:
+        raise ToolError(str(exc)) from None
+    account = str(args.get("account", "")).strip().lower()
+    if account not in ("google", "icloud"):
+        account = "icloud" if icloud_login else "google"
+
+    if account == "icloud":
+        if icloud_login is None:
+            raise ToolError(
+                "iCloud isn't connected. Ask the user to click 'Connect iCloud' at the top of the page."
+            )
+        try:
+            calendar_name = await icloud.create_event(
+                ctx.user_id, icloud_login, title, start, end,
+                description=description, location=location,
+                calendar_name=str(args.get("calendar_name", "")),
+            )
+        except icloud.ICloudError as exc:
+            raise ToolError(str(exc)) from None
+        return ToolResult(
+            data={
+                "created": True,
+                "calendar": f"iCloud · {calendar_name}",
+                "title": title,
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+            },
+            summary=f"Added to iCloud: {title}, {start.strftime('%a %d %b, %I:%M %p')}",
+        )
+
     event: dict[str, Any] = {
         "summary": title,
         "start": {"dateTime": start.isoformat(), "timeZone": ctx.timezone},
         "end": {"dateTime": end.isoformat(), "timeZone": ctx.timezone},
     }
-    if description := str(args.get("description", "")).strip():
+    if description:
         event["description"] = description
-    if location := str(args.get("location", "")).strip():
+    if location:
         event["location"] = location
 
     # No attendees are ever added, so creating an event never emails anyone.
@@ -128,13 +211,14 @@ async def create_event(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     return ToolResult(
         data={
             "created": True,
+            "calendar": "Google",
             "event_id": body.get("id"),
             "title": title,
             "start": start.isoformat(),
             "end": end.isoformat(),
             "link": body.get("htmlLink"),
         },
-        summary=f"Added: {title}, {start.strftime('%a %d %b, %I:%M %p')}",
+        summary=f"Added to Google: {title}, {start.strftime('%a %d %b, %I:%M %p')}",
     )
 
 
@@ -142,7 +226,8 @@ TOOLS = [
     Tool(
         name="calendar_list_events",
         description=(
-            "List events on the user's Google Calendar between two moments. "
+            "List events on the user's calendars (Google, and iCloud if "
+            "connected) between two moments. "
             "Use for questions about their schedule, meetings, plans, or "
             "whether they are free. Work out the dates from the current date "
             "given in your instructions."
@@ -177,9 +262,11 @@ TOOLS = [
     Tool(
         name="calendar_create_event",
         description=(
-            "Add an event to the user's Google Calendar. Only call this once "
-            "you know the title, the date and the start time; if any is "
-            "missing, ask the user first. Does not invite anyone else."
+            "Add an event to one of the user's calendars. Goes to iCloud if "
+            "it's connected, otherwise Google, unless the user names one. "
+            "Only call this once you know the title, the date and the start "
+            "time; if any is missing, ask the user first. Does not invite "
+            "anyone else."
         ),
         parameters={
             "type": "object",
@@ -195,6 +282,15 @@ TOOLS = [
                 },
                 "description": {"type": "string", "description": "Optional details."},
                 "location": {"type": "string", "description": "Optional place."},
+                "account": {
+                    "type": "string",
+                    "enum": ["icloud", "google"],
+                    "description": "Only if the user says which: their iPhone/iCloud calendar or Google.",
+                },
+                "calendar_name": {
+                    "type": "string",
+                    "description": "Only for iCloud, and only if the user names a calendar (e.g. 'Work').",
+                },
             },
             "required": ["title", "start"],
         },

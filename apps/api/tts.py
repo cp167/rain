@@ -1,9 +1,14 @@
 """Text to speech: turns Rain's sentences into natural-sounding audio.
 
 The browser sends one sentence at a time to POST /tts and gets MP3 audio
-back. The speech itself comes from Deepgram's Aura voices. The request goes
-through this backend, not straight from the browser, so the Deepgram key
-never leaves the server.
+back. The speech itself comes from Deepgram. The request goes through this
+backend, not straight from the browser, so the Deepgram key never leaves the
+server.
+
+Deepgram has two families of voices on two different endpoints:
+  flux-{voice}-{language}    Flux TTS, the current generation   /v2/speak
+  aura-2-{voice}-{language}  Aura-2, the previous generation    /v1/speak
+The voice name in TTS_VOICE decides which endpoint is used.
 """
 
 from __future__ import annotations
@@ -19,7 +24,12 @@ from config import settings
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["voice"])
 
-SPEAK_URL = "https://api.deepgram.com/v1/speak"
+FLUX_SPEAK_URL = "https://api.deepgram.com/v2/speak"
+AURA_SPEAK_URL = "https://api.deepgram.com/v1/speak"
+
+
+def _speak_url(voice: str) -> str:
+    return FLUX_SPEAK_URL if voice.startswith("flux-") else AURA_SPEAK_URL
 
 
 class SpeakRequest(BaseModel):
@@ -37,7 +47,7 @@ async def text_to_speech(request: SpeakRequest) -> Response:
     try:
         async with httpx.AsyncClient(timeout=10) as http:
             upstream = await http.post(
-                SPEAK_URL,
+                _speak_url(settings.tts_voice),
                 params={"model": settings.tts_voice, "encoding": "mp3"},
                 headers={"Authorization": f"Token {settings.deepgram_api_key}"},
                 json={"text": request.text},

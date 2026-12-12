@@ -11,6 +11,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from events import PanelEvent
+
 
 class ToolError(Exception):
     """A failure the model should hear about in plain words.
@@ -38,6 +40,8 @@ class ToolResult:
 
     data: dict[str, Any]
     summary: str
+    # Something to show on screen alongside the answer (see PanelEvent).
+    panel: PanelEvent | None = None
 
 
 ToolHandler = Callable[[ToolContext, dict[str, Any]], Awaitable[ToolResult]]
