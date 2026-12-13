@@ -7,6 +7,7 @@
 //   useVoice() - the microphone and Rain's spoken voice
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import ICloudConnect from "@/components/ICloudConnect";
 import Orb from "@/components/Orb";
 import TodoPanel from "@/components/TodoPanel";
@@ -19,7 +20,7 @@ import {
   type Me,
 } from "@/lib/api";
 import type { AssistantState, ServerEvent } from "@/lib/events";
-import { useRain, type ToolActivity } from "@/lib/useRain";
+import { useRain, type RecalledMemory, type ToolActivity } from "@/lib/useRain";
 import { useVoice } from "@/lib/useVoice";
 import { useWakeWord, type WakeStats } from "@/lib/useWakeWord";
 
@@ -48,6 +49,26 @@ const TOOL_LABEL: Record<string, string> = {
   drive_read: "Read file",
   web_search: "Web search",
 };
+
+// Memories Rain recalled for this reply: what it "remembered" to answer.
+function MemoryChips({ memories }: { memories: RecalledMemory[] }) {
+  return (
+    <>
+      {memories.map((memory) => (
+        <div
+          key={memory.id}
+          title={`Match ${Math.round(memory.score * 100)}%`}
+          className="flex max-w-full items-center gap-2 rounded-lg border border-violet-500/25 bg-violet-500/5 px-3 py-1.5 text-xs text-violet-200/80"
+        >
+          <span className="font-mono text-[10px] uppercase tracking-wider text-violet-300/70">
+            Remembered
+          </span>
+          <span className="truncate">{memory.text}</span>
+        </div>
+      ))}
+    </>
+  );
+}
 
 // One small card per tool call, updated live as the tool runs.
 function ToolCards({ tools }: { tools: ToolActivity[] }) {
@@ -304,6 +325,20 @@ export default function Home() {
 
           {me === undefined ? null : me ? (
             <>
+              {!me.onboarding_done && (
+                <Link
+                  href="/onboarding"
+                  className="text-xs rounded-md bg-cyan-500 px-2.5 py-1 font-medium text-neutral-950 hover:bg-cyan-400"
+                >
+                  Set up Rain
+                </Link>
+              )}
+              <Link
+                href="/memories"
+                className="text-xs rounded-md border border-neutral-700 text-neutral-300 px-2.5 py-1 hover:bg-neutral-800"
+              >
+                Memory
+              </Link>
               <button
                 onClick={() => setShowICloud(true)}
                 className={`text-xs rounded-md border px-2.5 py-1 ${
@@ -394,8 +429,9 @@ export default function Home() {
             {voice.interim || lastUser?.text || ""}
           </p>
 
-          {lastAssistant && lastAssistant.tools.length > 0 && (
-            <div className="flex flex-wrap justify-center gap-2">
+          {lastAssistant && (lastAssistant.tools.length > 0 || lastAssistant.memories.length > 0) && (
+            <div className="flex max-w-2xl flex-wrap justify-center gap-2">
+              <MemoryChips memories={lastAssistant.memories} />
               <ToolCards tools={lastAssistant.tools} />
             </div>
           )}
@@ -429,9 +465,10 @@ export default function Home() {
                       : "flex flex-col items-start gap-1.5"
                   }
                 >
+                  <MemoryChips memories={m.memories} />
                   <ToolCards tools={m.tools} />
 
-                  {(m.text || m.tools.length === 0) && (
+                  {(m.text || (m.tools.length === 0 && m.memories.length === 0)) && (
                     <div
                       className={`max-w-[80%] rounded-2xl px-4 py-2 text-sm leading-relaxed whitespace-pre-wrap ${
                         m.role === "user"
@@ -493,6 +530,10 @@ export default function Home() {
             } in / ${metrics.outputTokens ?? "–"} out${
               metrics.toolCalls > 0
                 ? ` · ${metrics.toolCalls} tool ${metrics.toolCalls === 1 ? "call" : "calls"}`
+                : ""
+            }${
+              metrics.memoriesUsed > 0
+                ? ` · ${metrics.memoriesUsed} ${metrics.memoriesUsed === 1 ? "memory" : "memories"} (${metrics.memoryMs} ms)`
                 : ""
             }`}
         </p>

@@ -21,7 +21,7 @@ from typing import Any
 from google.genai import types
 
 from events import ServerEventUnion, ToolResultEvent, ToolStartEvent
-from tools import gcal, gdrive, gmail, notes, search, todos, weather
+from tools import gcal, gdrive, gmail, memory_tools, notes, search, todos, weather
 from tools.base import Tool, ToolContext, ToolError, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -31,6 +31,7 @@ ALL_TOOLS: list[Tool] = [
     *search.TOOLS,
     *notes.TOOLS,
     *todos.TOOLS,
+    *memory_tools.TOOLS,
     *gcal.TOOLS,
     *gmail.TOOLS,
     *gdrive.TOOLS,

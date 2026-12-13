@@ -20,6 +20,7 @@ export type Me = {
   picture: string | null;
   scopes: string[];
   icloud: boolean; // iCloud Calendar connected
+  onboarding_done: boolean; // answered the setup questions
 };
 
 // `credentials: "include"` makes the browser send the session cookie set by
@@ -82,3 +83,52 @@ export function hasGoogleAccess(me: Me): boolean {
     me.scopes.includes(scope),
   );
 }
+
+// ---- Memory and onboarding ---------------------------------------------------
+
+export type StoredMemory = {
+  id: string;
+  text: string;
+  kind: string;
+  source: "conversation" | "onboarding" | "user";
+  updated_at: string;
+  use_count: number;
+};
+
+export type MemoryPage = {
+  preferred_name: string | null;
+  style: string | null;
+  style_updated_at: string | null;
+  onboarding_done: boolean;
+  memories: StoredMemory[];
+};
+
+export type OnboardingQuestion = { key: string; question: string; placeholder: string };
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, {
+    credentials: "include",
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+  });
+  if (!res.ok) throw new Error(`${path} failed: ${res.status}`);
+  return res.json();
+}
+
+export const getMemories = () => call<MemoryPage>("/memories");
+
+export const editMemory = (id: string, text: string) =>
+  call(`/memories/${id}`, { method: "PATCH", body: JSON.stringify({ text }) });
+
+export const deleteMemory = (id: string) => call(`/memories/${id}`, { method: "DELETE" });
+
+export const resetStyle = () => call("/profile/style", { method: "DELETE" });
+
+export const getOnboardingQuestions = () =>
+  call<{ questions: OnboardingQuestion[] }>("/onboarding/questions");
+
+export const submitOnboarding = (answers: Record<string, string>, writingSample: string) =>
+  call<{ saved: number; style_learned: boolean }>("/onboarding", {
+    method: "POST",
+    body: JSON.stringify({ answers, writing_sample: writingSample }),
+  });

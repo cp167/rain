@@ -49,6 +49,14 @@ export type MetricsEvent = Base & {
   input_tokens: number | null;
   output_tokens: number | null;
   tool_calls: number;
+  memory_ms: number | null;
+  memories_used: number;
+};
+
+// Sent once when the socket opens: the saved conversation so far.
+export type HistoryEvent = Base & {
+  type: "history";
+  messages: { role: "user" | "assistant"; text: string }[];
 };
 
 export type TodoItem = { id: string; text: string; done: boolean };
@@ -77,4 +85,5 @@ export type ServerEvent =
   | MetricsEvent
   | ErrorEvent
   | PanelEvent
+  | HistoryEvent
   | DoneEvent;

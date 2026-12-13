@@ -104,6 +104,8 @@ class MetricsEvent(ServerEvent):
     input_tokens: int | None = None
     output_tokens: int | None = None
     tool_calls: int = 0
+    memory_ms: int | None = None  # time spent looking up memories
+    memories_used: int = 0
 
 
 class ErrorEvent(ServerEvent):
@@ -134,6 +136,19 @@ class PanelEvent(ServerEvent):
     highlight_id: str | None = None
 
 
+class HistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str
+
+
+class HistoryEvent(ServerEvent):
+    """Sent once when the socket opens: the conversation so far, so a
+    refreshed page shows what was already said."""
+
+    type: Literal["history"] = "history"
+    messages: list[HistoryMessage] = Field(default_factory=list)
+
+
 class DoneEvent(ServerEvent):
     """The turn is finished; the frontend can re-enable input."""
 
@@ -143,6 +158,7 @@ class DoneEvent(ServerEvent):
 ServerEventUnion = Union[
     StateEvent,
     PanelEvent,
+    HistoryEvent,
     TokenEvent,
     ToolStartEvent,
     ToolResultEvent,

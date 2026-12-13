@@ -13,6 +13,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import auth
 import icloud
+import memory_api
 import stt
 import tts
 import wake
@@ -55,6 +56,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(icloud.router)
+app.include_router(memory_api.router)
 app.include_router(tts.router)
 app.include_router(stt.router)
 app.include_router(wake.router)

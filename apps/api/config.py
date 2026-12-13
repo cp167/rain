@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     # Used when the primary model is overloaded, rate limited or too slow.
     # Set to an empty string in .env to disable falling back.
     gemini_fallback_model: str = "gemini-2.5-flash"
+    # Turns memories into numbers for search by meaning (see memory.py).
+    embedding_model: str = "gemini-embedding-001"
 
     # --- Web search ---------------------------------------------------------
     # Free key from tavily.com. Empty means the web_search tool reports that

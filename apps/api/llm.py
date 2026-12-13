@@ -8,6 +8,7 @@ model later means editing this file and nothing else.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -16,6 +17,7 @@ from google import genai
 from google.genai import errors, types
 
 from config import settings
+from models import EMBEDDING_DIMENSIONS
 
 logger = logging.getLogger(__name__)
 
@@ -174,3 +176,56 @@ async def stream_reply(
                 "%s unavailable (%s); falling back to %s",
                 model, exc.code, models[index + 1],
             )
+
+
+# ---------------------------------------------------------------------------
+# Structured answers and embeddings (used by memory.py)
+# ---------------------------------------------------------------------------
+
+
+async def generate_json(prompt: str, schema: dict, system_instruction: str | None = None) -> object:
+    """Ask the model a question and get back JSON matching `schema`.
+
+    Used for background jobs (pulling memories out of a conversation,
+    summarising speaking style), so it isn't streamed. Tries the fallback
+    model if the primary is unavailable, like stream_reply().
+    """
+    config = types.GenerateContentConfig(
+        system_instruction=system_instruction,
+        temperature=0.2,  # low: these are extraction jobs, not conversation
+        response_mime_type="application/json",
+        response_json_schema=schema,
+    )
+
+    models = _models_to_try()
+    for index, model in enumerate(models):
+        try:
+            response = await client.aio.models.generate_content(
+                model=model, contents=prompt, config=config
+            )
+            return json.loads(response.text or "null")
+        except errors.APIError as exc:
+            if index == len(models) - 1 or exc.code not in RETRYABLE_STATUS:
+                raise
+            logger.warning("%s unavailable (%s) for a background job; trying fallback", model, exc.code)
+    return None
+
+
+async def embed(texts: list[str], task: str) -> list[list[float]]:
+    """Turn texts into embeddings: lists of numbers that capture meaning.
+
+    Texts that mean similar things get similar numbers, which is what lets
+    memory be searched by meaning instead of by exact words. `task` is
+    "RETRIEVAL_DOCUMENT" for things being stored and "RETRIEVAL_QUERY" for
+    the question being searched with; the model tunes each slightly
+    differently, which improves matching.
+    """
+    response = await client.aio.models.embed_content(
+        model=settings.embedding_model,
+        contents=texts,
+        config=types.EmbedContentConfig(
+            task_type=task,
+            output_dimensionality=EMBEDDING_DIMENSIONS,
+        ),
+    )
+    return [list(e.values or []) for e in (response.embeddings or [])]

@@ -17,11 +17,15 @@ export type ToolActivity = {
   durationMs: number | null;
 };
 
+// A memory Rain recalled while answering, shown as a small chip.
+export type RecalledMemory = { id: string; text: string; score: number };
+
 export type Message = {
   id: string;
   role: "user" | "assistant";
   text: string;
   tools: ToolActivity[];
+  memories: RecalledMemory[];
 };
 
 export type TurnMetrics = {
@@ -30,6 +34,8 @@ export type TurnMetrics = {
   inputTokens: number | null;
   outputTokens: number | null;
   toolCalls: number;
+  memoryMs: number | null;
+  memoriesUsed: number;
 };
 
 const RECONNECT_DELAY_MS = 1500;
@@ -124,6 +130,29 @@ export function useRain({ onEvent }: Options = {}) {
           }));
           break;
 
+        case "history":
+          // A refreshed page picks up the saved conversation.
+          setMessages(
+            event.messages.map((m) => ({
+              id: crypto.randomUUID(),
+              role: m.role,
+              text: m.text,
+              tools: [],
+              memories: [],
+            })),
+          );
+          break;
+
+        case "memory_hit":
+          updateLastAssistant((message) => ({
+            ...message,
+            memories: [
+              ...message.memories,
+              { id: event.memory_id, text: event.text, score: event.score },
+            ],
+          }));
+          break;
+
         case "panel":
           setPanel(event.action === "show" ? event : null);
           break;
@@ -135,6 +164,8 @@ export function useRain({ onEvent }: Options = {}) {
             inputTokens: event.input_tokens,
             outputTokens: event.output_tokens,
             toolCalls: event.tool_calls,
+            memoryMs: event.memory_ms,
+            memoriesUsed: event.memories_used,
           });
           break;
 
@@ -149,13 +180,13 @@ export function useRain({ onEvent }: Options = {}) {
             const last = prev[prev.length - 1];
             return last?.role === "assistant" &&
               last.text === "" &&
-              last.tools.length === 0
+              last.tools.length === 0 &&
+              last.memories.length === 0
               ? prev.slice(0, -1)
               : prev;
           });
           break;
 
-        // memory_hit arrives on Day 4.
         default:
           break;
       }
@@ -213,8 +244,8 @@ export function useRain({ onEvent }: Options = {}) {
       // will stream into.
       setMessages((prev) => [
         ...prev,
-        { id: crypto.randomUUID(), role: "user", text: trimmed, tools: [] },
-        { id: crypto.randomUUID(), role: "assistant", text: "", tools: [] },
+        { id: crypto.randomUUID(), role: "user", text: trimmed, tools: [], memories: [] },
+        { id: crypto.randomUUID(), role: "assistant", text: "", tools: [], memories: [] },
       ]);
       sendEvent({
         type: "user_message",

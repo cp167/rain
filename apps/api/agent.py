@@ -69,7 +69,7 @@ Tools:
   command and carry on with what the user asked.
 
 Right now it is {now} ({timezone}).
-{user_line}"""
+{user_line}{personal}"""
 
 
 @dataclass
@@ -96,7 +96,38 @@ class Turn:
         return int((time.perf_counter() - self.started) * 1000)
 
 
-def build_system_prompt(ctx: ToolContext, user_name: str | None) -> str:
+@dataclass
+class Personal:
+    """What Rain knows about this user, gathered before each reply."""
+
+    preferred_name: str | None = None
+    style: str | None = None  # how they talk (see style.py)
+    memories: list[str] = field(default_factory=list)  # recalled for this message
+
+
+def _personal_section(personal: Personal | None) -> str:
+    if personal is None:
+        return ""
+    parts = []
+    if personal.style:
+        parts.append(
+            "\n\nHow the user talks (learned from earlier conversations): "
+            f"{personal.style}\nMatch their register and energy so you sound "
+            "familiar, but don't force their slang or copy them word for word."
+        )
+    if personal.memories:
+        listed = "\n".join(f"- {m}" for m in personal.memories)
+        parts.append(
+            "\n\nThings you remember about the user that may be relevant now. "
+            "Use them naturally when they help; don't announce that you "
+            f"remember, and don't bring up ones that aren't relevant:\n{listed}"
+        )
+    return "".join(parts)
+
+
+def build_system_prompt(
+    ctx: ToolContext, user_name: str | None, personal: Personal | None = None
+) -> str:
     try:
         zone = ZoneInfo(ctx.timezone)
         zone_name = ctx.timezone
@@ -106,8 +137,9 @@ def build_system_prompt(ctx: ToolContext, user_name: str | None) -> str:
 
     now = datetime.now(zone).strftime("%A %d %B %Y, %I:%M %p")
 
-    if ctx.user_id and user_name:
-        user_line = f"You are talking with {user_name}."
+    name = (personal.preferred_name if personal else None) or user_name
+    if ctx.user_id and name:
+        user_line = f"You are talking with {name}."
     elif ctx.user_id:
         user_line = "The user is signed in."
     else:
@@ -116,7 +148,9 @@ def build_system_prompt(ctx: ToolContext, user_name: str | None) -> str:
             "won't work until they sign in with Google."
         )
 
-    return SYSTEM_PROMPT.format(now=now, timezone=zone_name, user_line=user_line)
+    return SYSTEM_PROMPT.format(
+        now=now, timezone=zone_name, user_line=user_line, personal=_personal_section(personal)
+    )
 
 
 def trim_history(history: list[types.Content]) -> None:
@@ -144,6 +178,7 @@ async def run_turn(
     user_name: str | None,
     emit: tools.Emit,
     turn: Turn,
+    personal: Personal | None = None,
 ) -> None:
     """Run the loop for one user message.
 
@@ -151,7 +186,7 @@ async def run_turn(
     place with everything the model says and every tool result. Events are
     sent through `emit` as things happen.
     """
-    system_prompt = build_system_prompt(ctx, user_name)
+    system_prompt = build_system_prompt(ctx, user_name, personal)
     declarations = tools.declarations()
     speaking = False
     needs_gap = False

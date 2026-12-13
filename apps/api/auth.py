@@ -31,7 +31,7 @@ from sqlalchemy.orm import selectinload
 import crypto
 from config import settings
 from db import get_session
-from models import GoogleCredential, ICloudAccount, User
+from models import GoogleCredential, ICloudAccount, User, UserProfile
 from scopes import BASE_SCOPES, CONNECT_SCOPES
 
 logger = logging.getLogger(__name__)
@@ -114,7 +114,13 @@ async def me(
         "picture": user.picture,
         "scopes": credential.scopes.split() if credential else [],
         "icloud": await _has_icloud(session, user.id),
+        "onboarding_done": await _onboarding_done(session, user.id),
     }
+
+
+async def _onboarding_done(session: AsyncSession, user_id: str) -> bool:
+    profile = await session.get(UserProfile, user_id)
+    return bool(profile and profile.onboarding_done)
 
 
 async def _has_icloud(session: AsyncSession, user_id: str) -> bool:

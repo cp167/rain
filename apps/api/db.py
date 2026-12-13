@@ -10,6 +10,7 @@ import ssl
 from collections.abc import AsyncIterator
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -77,4 +78,9 @@ async def init_db() -> None:
     import models  # noqa: F401  — registers the models on Base.metadata
 
     async with engine.begin() as conn:
+        # Memories need the pgvector extension. Extensions are switched on
+        # per database, so do it here rather than relying on a one-time
+        # manual step. IF NOT EXISTS makes it harmless when already on.
+        if conn.dialect.name == "postgresql":
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)

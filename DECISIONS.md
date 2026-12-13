@@ -196,3 +196,26 @@ chosen over. Newest entries at the bottom of each section.
 | 2026-12-10 | Tools can attach a panel to their result; the server sends it as a `panel` event | The same event stream drives the screen, so the visual always matches what actually happened | The frontend guessing what to show from the spoken reply |
 | 2026-12-10 | Panels stay until closed by voice (a `close_panel` tool) or the × button | The user can read the list at their own pace, then dismiss it naturally | Auto-hiding after a few seconds |
 | 2026-12-10 | The changed item animates in with CSS keyframes | No animation library needed; respects the reduced-motion setting | Adding Framer Motion now |
+
+## Day 4: memory and personalisation
+
+| Date | Decision | Why | Alternative considered |
+|---|---|---|---|
+| 2026-12-13 | Conversations saved as plain messages; a return within 3 hours resumes the same conversation, and the last 20 messages are reloaded | A refresh doesn't wipe the conversation; older context is memory's job | Keeping history only in the server's memory (lost on every refresh or restart) |
+| 2026-12-13 | Tool calls and results aren't saved with messages | They matter within a turn; storing them would bloat history and replay stale data | Saving the full model history |
+| 2026-12-13 | Long-term memory as short standalone facts with embeddings, searched by meaning with pgvector | "Gift for my sister" finds "sister Riya loves sketching" with no shared words; pgvector keeps memories and app data in one database | Keyword search (misses paraphrases), or a separate vector database (another service to run) |
+| 2026-12-13 | `gemini-embedding-001` at 768 dimensions | Same provider and key; 768 is plenty for short facts and keeps rows small | The full 3072 dimensions |
+| 2026-12-13 | Different embedding task types for stored facts and for questions | The model tunes each for its role, which improves matching | One task type for both |
+| 2026-12-13 | Up to 6 memories recalled per reply, only if cosine distance ≤ 0.55; skipped for messages under 3 words | Keeps the prompt short and relevant; "ok" and "stop" don't need a search | Always adding every memory, or a fixed number regardless of relevance |
+| 2026-12-13 | Memories learned after the reply, in the background, by asking the model for durable facts as JSON | Never slows a reply; structured output is reliable to parse | Extracting during the reply, or storing every message |
+| 2026-12-13 | A new memory within 0.15 of an existing one replaces it | Repeats and corrections ("moved to Bangalore") update the old fact instead of piling up | Keeping every version |
+| 2026-12-13 | Never store passwords, codes or account numbers (in the extraction rules) | Memories are shown on screen and put in prompts | No rule |
+| 2026-12-13 | Speaking style re-learned every 8 messages from the user's last 60, as a short description in the prompt | Picks up register, slang and language mix with no model training, and keeps up as Rain hears more | Fine-tuning a model on the user's messages |
+| 2026-12-13 | The message counter is increased inside the database (`SET n = n + 1`) | Background jobs run concurrently when messages come quickly; read-add-write lost counts (found in testing) | Incrementing in Python |
+| 2026-12-13 | Background jobs are held in a set until they finish | asyncio keeps only weak references to tasks, so an unheld task can be garbage-collected halfway | Bare `create_task` |
+| 2026-12-13 | If memory lookup fails, the reply goes ahead without it | A missing memory is better than no answer | Failing the turn |
+| 2026-12-13 | Onboarding: 10 questions, one at a time, each answer stored as a memory; optional writing sample seeds the style | Rain starts out knowing the basics; one question per screen is quicker to answer | A long single form |
+| 2026-12-13 | A memory page shows everything stored, where it came from and how often it's used, with edit and forget | An assistant that remembers you shouldn't be a black box | Memories only visible to the model |
+| 2026-12-13 | Remember, forget and "what do you know" also work by voice | Natural for a voice assistant; forget only deletes a close match | Page-only control |
+| 2026-12-13 | New tables still created by `create_all`; Alembic migrations arrive with deployment | Adding tables now needs nothing from the user; migrations matter once there's a production database | Setting up Alembic first |
+| 2026-12-13 | Memory search tested with a stand-in, since pgvector couldn't be installed in the build environment | All other memory logic tested end to end; the vector query is the standard pgvector form | Untested |
