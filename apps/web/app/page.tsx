@@ -6,11 +6,15 @@
 //   useRain()  - the connection to the backend and the conversation
 //   useVoice() - the microphone and Rain's spoken voice
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
+import BootSequence, { type BootCheck } from "@/components/BootSequence";
 import ICloudConnect from "@/components/ICloudConnect";
 import Orb from "@/components/Orb";
+import MetricsStrip from "@/components/MetricsStrip";
 import TodoPanel from "@/components/TodoPanel";
+import { supportsWebGL } from "@/lib/webgl";
 import {
   CONNECT_URL,
   fetchMe,
@@ -30,6 +34,13 @@ const STATE_LABEL: Record<AssistantState, string> = {
   thinking: "Thinking…",
   speaking: "Speaking",
 };
+
+// The liquid orb pulls in three.js (several hundred KB), so it's loaded only
+// in the browser and only when needed, as a separate download.
+const LiquidOrb = dynamic(() => import("@/components/LiquidOrb"), {
+  ssr: false,
+  loading: () => <div className="h-[220px] w-[220px]" />,
+});
 
 // Friendly names for the tool cards.
 const TOOL_LABEL: Record<string, string> = {
@@ -142,6 +153,37 @@ export default function Home() {
     useRain({ onEvent: (event) => voiceEventRef.current?.(event) });
 
   const [showICloud, setShowICloud] = useState(false);
+
+  // Liquid orb if the browser can draw 3D; the 2D orb otherwise.
+  const [use3D, setUse3D] = useState(false);
+  useEffect(() => setUse3D(supportsWebGL()), []);
+
+  // Size the orb to the window, so the reply text below it always fits.
+  const [orbSize, setOrbSize] = useState(420);
+  useEffect(() => {
+    const fit = () => setOrbSize(Math.round(Math.max(220, Math.min(440, window.innerHeight * 0.42))));
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+
+  // The boot screen shows once per browser session.
+  const [booting, setBooting] = useState(false);
+  useEffect(() => {
+    try {
+      if (!sessionStorage.getItem("rain.booted")) setBooting(true);
+    } catch {
+      // Storage unavailable: skip the boot screen.
+    }
+  }, []);
+  const finishBoot = useCallback(() => {
+    setBooting(false);
+    try {
+      sessionStorage.setItem("rain.booted", "1");
+    } catch {
+      // Not remembered; it just shows again next time.
+    }
+  }, []);
 
   const voice = useVoice({ busy, onTranscript: send, onInterrupt: interrupt });
 
@@ -279,8 +321,41 @@ export default function Home() {
           ? "Just talk, or tap, to interrupt"
           : "Listening. Tap to end";
 
+  // What the boot screen reports: each line is a real status.
+  const bootChecks: BootCheck[] = [
+    { label: "Core link", ok: connected ? true : null, detail: "online" },
+    {
+      label: "Identity",
+      ok: me === undefined ? null : Boolean(me),
+      detail: me ? (me.name ?? me.email) : "not signed in",
+    },
+    {
+      label: "Google apps",
+      ok: me === undefined ? null : Boolean(me && hasGoogleAccess(me)),
+      detail: me && hasGoogleAccess(me) ? "linked" : "not linked",
+    },
+    {
+      label: "iCloud calendar",
+      ok: me === undefined ? null : Boolean(me?.icloud),
+      detail: me?.icloud ? "linked" : "not linked",
+    },
+    {
+      label: "Memory",
+      ok: me === undefined ? null : Boolean(me?.onboarding_done),
+      detail: me?.onboarding_done ? "loaded" : "not set up",
+    },
+    { label: "Voice", ok: voice.supported, detail: voice.supported ? "ready" : "unavailable" },
+    {
+      label: "Wake word",
+      ok: wakeMuted ? false : wake.ready || wake.needsGesture ? true : null,
+      detail: wakeMuted ? "muted" : `"${wake.phrase}"`,
+    },
+  ];
+
   return (
     <main className="h-screen bg-neutral-950 text-neutral-100 flex flex-col">
+      {booting && <BootSequence checks={bootChecks} onDone={finishBoot} />}
+
       {/* Header */}
       <header className="flex items-center justify-between px-6 py-4 border-b border-neutral-800">
         <div className="flex items-center gap-3">
@@ -393,57 +468,78 @@ export default function Home() {
       )}
 
       {mode === "voice" ? (
-        /* ---- Voice view: the orb ---- */
-        <section className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
-          <button
-            onClick={handleOrbClick}
-            disabled={!connected || !voice.supported}
-            aria-label={orbHint}
-            className="rounded-full outline-none cursor-pointer disabled:cursor-default disabled:opacity-50"
-          >
-            <Orb state={displayState} active={voice.voiceOn} getLevel={voice.getLevel} />
-          </button>
+        /* ---- Voice view: the HUD ---- */
+        <section className="relative flex-1 min-h-0 overflow-hidden">
+          <div className="rain-grid pointer-events-none absolute inset-0" />
 
-          <p className="text-xs font-mono uppercase tracking-[0.2em] text-neutral-500">
-            {orbHint}
-          </p>
+          {/* Left rail: what Rain used for the latest reply, live. */}
+          <aside className="absolute left-6 top-6 bottom-6 hidden w-72 flex-col gap-2 overflow-y-auto lg:flex">
+            <p className="font-mono text-[10px] uppercase tracking-[0.3em] text-cyan-300/60">Activity</p>
+            {lastAssistant && (lastAssistant.tools.length > 0 || lastAssistant.memories.length > 0) ? (
+              <div className="flex flex-col items-start gap-2">
+                <MemoryChips memories={lastAssistant.memories} />
+                <ToolCards tools={lastAssistant.tools} />
+              </div>
+            ) : (
+              <p className="font-mono text-xs text-neutral-600">No tools or memories used yet.</p>
+            )}
+          </aside>
 
-          {debug && (
-            <div className="text-xs font-mono text-amber-300/80 space-y-0.5">
-              <p>
-                {wake.ready
-                  ? `wake score now ${wakeScore.toFixed(3)} · best ${bestWakeScore.toFixed(3)} · fires at ${wake.threshold}`
-                  : "wake word detector not running"}
-              </p>
-              {wakeStats && (
-                <p>
-                  {`stage 1 fired ${wakeStats.fired} · woke ${wakeStats.woke} · rejected ${wakeStats.rejected}`}
-                  {wakeStats.lastHeard !== null && ` · last heard "${wakeStats.lastHeard}"`}
-                </p>
+          <div className="relative flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+            <button
+              onClick={handleOrbClick}
+              disabled={!connected || !voice.supported}
+              aria-label={orbHint}
+              className="rain-brackets rounded-sm p-2 outline-none cursor-pointer disabled:cursor-default disabled:opacity-50"
+            >
+              {use3D ? (
+                <LiquidOrb state={displayState} active={voice.voiceOn} getLevel={voice.getLevel} size={orbSize} />
+              ) : (
+                <Orb state={displayState} active={voice.voiceOn} getLevel={voice.getLevel} size={orbSize} />
               )}
-            </div>
-          )}
+            </button>
 
-          {/* What you said (live while you speak). */}
-          <p className="min-h-5 max-w-xl text-sm text-neutral-500">
-            {voice.interim || lastUser?.text || ""}
-          </p>
+            <p className="text-xs font-mono uppercase tracking-[0.2em] text-neutral-500">
+              {orbHint}
+            </p>
+            {debug && (
+              <div className="text-xs font-mono text-amber-300/80 space-y-0.5">
+                <p>
+                  {wake.ready
+                    ? `wake score now ${wakeScore.toFixed(3)} · best ${bestWakeScore.toFixed(3)} · fires at ${wake.threshold}`
+                    : "wake word detector not running"}
+                </p>
+                {wakeStats && (
+                  <p>
+                    {`stage 1 fired ${wakeStats.fired} · woke ${wakeStats.woke} · rejected ${wakeStats.rejected}`}
+                    {wakeStats.lastHeard !== null && ` · last heard "${wakeStats.lastHeard}"`}
+                  </p>
+                )}
+              </div>
+            )}
 
-          {lastAssistant && (lastAssistant.tools.length > 0 || lastAssistant.memories.length > 0) && (
-            <div className="flex max-w-2xl flex-wrap justify-center gap-2">
-              <MemoryChips memories={lastAssistant.memories} />
-              <ToolCards tools={lastAssistant.tools} />
-            </div>
-          )}
+            {/* What you said (live while you speak). */}
+            <p className="min-h-5 max-w-xl text-sm text-neutral-500">
+              {voice.interim || lastUser?.text || ""}
+            </p>
 
-          {/* What Rain is saying. */}
-          <p className="max-w-2xl max-h-40 overflow-y-auto text-lg leading-relaxed text-neutral-100 whitespace-pre-wrap">
-            {/* With voice on, show only what has been spoken so far, so the
-                words appear in step with Rain's voice. */}
-            {voice.voiceOn ? voice.spokenText : (lastAssistant?.text ?? "")}
-          </p>
+            {/* On narrow screens the left rail is hidden, so show these here. */}
+            {lastAssistant && (lastAssistant.tools.length > 0 || lastAssistant.memories.length > 0) && (
+              <div className="flex max-w-2xl flex-wrap justify-center gap-2 lg:hidden">
+                <MemoryChips memories={lastAssistant.memories} />
+                <ToolCards tools={lastAssistant.tools} />
+              </div>
+            )}
 
-          {error && <p className="text-sm text-red-400">{error}</p>}
+            {/* What Rain is saying. */}
+            <p className="max-w-2xl max-h-40 overflow-y-auto text-lg leading-relaxed text-neutral-100 whitespace-pre-wrap">
+              {/* With voice on, show only what has been spoken so far, so the
+                  words appear in step with Rain's voice. */}
+              {voice.voiceOn ? voice.spokenText : (lastAssistant?.text ?? "")}
+            </p>
+
+            {error && <p className="text-sm text-red-400">{error}</p>}
+          </div>
         </section>
       ) : (
         /* ---- Chat view: the full conversation and a text box ---- */
@@ -523,6 +619,9 @@ export default function Home() {
 
       {/* Metrics for the last turn */}
       <footer className="px-6 py-3">
+        {mode === "voice" ? (
+          <MetricsStrip metrics={metrics} />
+        ) : (
         <p className="mx-auto max-w-2xl min-h-4 text-center text-xs font-mono text-neutral-600">
           {metrics &&
             `first token ${metrics.ttftMs ?? "–"} ms · total ${metrics.totalMs ?? "–"} ms · tokens ${
@@ -537,6 +636,7 @@ export default function Home() {
                 : ""
             }`}
         </p>
+        )}
       </footer>
       <TodoPanel panel={panel} onClose={closePanel} />
 

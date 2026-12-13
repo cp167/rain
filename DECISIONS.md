@@ -219,3 +219,22 @@ chosen over. Newest entries at the bottom of each section.
 | 2026-12-13 | Remember, forget and "what do you know" also work by voice | Natural for a voice assistant; forget only deletes a close match | Page-only control |
 | 2026-12-13 | New tables still created by `create_all`; Alembic migrations arrive with deployment | Adding tables now needs nothing from the user; migrations matter once there's a production database | Setting up Alembic first |
 | 2026-12-13 | Memory search tested with a stand-in, since pgvector couldn't be installed in the build environment | All other memory logic tested end to end; the vector query is the standard pgvector form | Untested |
+
+## Day 5: the HUD
+
+| Date | Decision | Why | Alternative considered |
+|---|---|---|---|
+| 2026-12-13 | 3D orb with three.js through react-three-fiber | React-style components for a 3D scene; the standard way to use three.js in a React app | Plain three.js (manual setup and cleanup), or a heavier engine |
+| 2026-12-13 | Hand-written shaders: noise-displaced core, fresnel rim, radial glow, particle halo | The surface moves smoothly with live audio at 60 fps on the graphics card; full control of the look | Pre-made materials, which can't react to audio this way |
+| 2026-12-13 | Every layer is driven by the same real inputs as before: state and measured loudness | The HUD only shows what's actually happening | Looping animations |
+| 2026-12-13 | Glow drawn as a disc that fades to zero before its edge, with additive blending | No visible square or border around the orb (the issue from the 2D version) | A sprite texture |
+| 2026-12-13 | Orb rendered and checked in headless Chrome before shipping | Caught a blending bug that made the glow nearly invisible, and grey rings | Shipping on a type-check alone |
+| 2026-12-13 | The 3D orb is loaded on demand (`next/dynamic`, browser only), with the 2D orb as fallback when WebGL is missing | three.js is several hundred KB and can't run on the server; older devices still work | Bundling three.js into the main page |
+| 2026-12-13 | Orb size follows the window height | The reply text always fits on shorter laptop screens | A fixed size |
+| 2026-12-13 | Boot screen lists real system checks (connection, sign-in, accounts, memory, voice, wake word), once per session, skippable | Looks like a system starting up while telling the user what actually works | A scripted animation |
+| 2026-12-13 | HUD layout: activity rail (memories and tools used), orb in brackets, metrics strip of measured numbers | Shows the system working, which is the point of the demo | Decoration with no data behind it |
+| 2026-12-13 | All HUD effects in plain CSS (grid, brackets, boot lines), with reduced-motion respected | No animation library needed | Framer Motion |
+| 2026-12-13 | Orb redesigned as an iridescent liquid drop (`LiquidOrb`), replacing the first 3D orb | Water fits the name Rain; based on reference images the user picked | The first 3D orb (rings and particles), or the 2D orb |
+| 2026-12-13 | Glass look faked in one shader (Fresnel transparency, thin-film rainbow, softbox reflections), with the inside surface drawn faintly | Keeps the shape moving with live audio; true refraction (a transmission pass) costs an extra render of the scene every frame | A ready-made transmission material, which can't easily wobble with audio |
+| 2026-12-13 | Surface normals recalculated after the wobble in the vertex shader | Lighting and reflections follow the moving shape instead of the original sphere | Using the sphere's own normals (highlights slide wrongly) |
+| 2026-12-13 | Each state tints the sheen and the glow (teal listening, violet thinking, cyan speaking) | The drop still says what Rain is doing; checked in renders after the colour settles | A single rainbow look for every state |
